@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gota de luz con flecha de descarga -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M54,26 C66,40 76,52 76,63 A22,22 0 0 1 32,63 C32,52 42,40 54,26 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="32" android:startY="26"
+                android:endX="76" android:endY="85"
+                android:startColor="#FF8B6CFF"
+                android:endColor="#FFFF5C8A" />
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M51,48 h6 v14 l5,-5 l4,4 l-12,12 l-12,-12 l4,-4 l5,5 Z" />
+</vector>
