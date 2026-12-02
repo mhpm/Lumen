@@ -19,6 +19,8 @@ ksp = "2.3.14"
 room = "3.0.3"
 sqlite = "2.7.1"
 webkit = "1.18.0"
+mlkitTranslate = "17.0.3"
+junit = "4.13.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -54,6 +56,12 @@ androidx-sqlite-framework = { module = "androidx.sqlite:sqlite-framework", versi
 
 # Inicio de sesión de YouTube (página oficial de Google en un WebView)
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+
+# Traducción inglés → español en el teléfono (modo Aprender inglés)
+mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
+
+# Pruebas unitarias (lógica pura, en la PC)
+junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

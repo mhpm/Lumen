@@ -27,6 +27,12 @@ data class DownloadItem(
     val mime: String? = null,
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Posición (desde 1) dentro de un carrusel de Instagram; null si es una publicación normal */
+    val playlistIndex: Int? = null,
+    /** Preparar Aprender inglés al terminar (transcripción o letra + traducción) */
+    val learn: Boolean = false,
+    /** Pista de audio a bajar en vez de la "original", cuando esa es un señuelo casi mudo */
+    val audioLanguage: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("url", url); put("title", title); put("thumbnail", thumbnail)
@@ -34,6 +40,9 @@ data class DownloadItem(
         put("height", height ?: -1); put("audioFormat", audioFormat); put("status", status.name)
         put("progress", progress.toDouble()); put("sizeBytes", sizeBytes ?: -1)
         put("fileUri", fileUri); put("mime", mime); put("error", error); put("createdAt", createdAt)
+        put("playlistIndex", playlistIndex ?: -1)
+        put("learn", learn)
+        audioLanguage?.let { put("audioLanguage", it) }
     }
 
     companion object {
@@ -54,6 +63,9 @@ data class DownloadItem(
             mime = o.optString("mime").takeIf { it.isNotBlank() && it != "null" },
             error = o.optString("error").takeIf { it.isNotBlank() && it != "null" },
             createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+            playlistIndex = o.optInt("playlistIndex", -1).takeIf { it > 0 },
+            learn = o.optBoolean("learn", false),
+            audioLanguage = o.optString("audioLanguage").takeIf { it.isNotBlank() && it != "null" },
         )
     }
 }

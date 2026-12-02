@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,7 +69,8 @@ fun FormatSheet(
     engine: EngineStatus = EngineStatus.Ready(null),
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
-    onDownload: (MediaInfo, DownloadChoice) -> Unit,
+    /** El último valor: si se prepara Aprender inglés */
+    onDownload: (MediaInfo, DownloadChoice, Boolean) -> Unit,
     onPreview: (MediaInfo) -> Unit = {},
     onSaveImages: (MediaInfo, List<ImageItem>) -> Unit = { _, _ -> },
 ) {
@@ -167,13 +169,13 @@ private fun ErrorContent(s: SheetState.Error, onRetry: () -> Unit, onClose: () -
 @Composable
 private fun ReadyContent(
     info: MediaInfo,
-    onDownload: (MediaInfo, DownloadChoice) -> Unit,
+    onDownload: (MediaInfo, DownloadChoice, Boolean) -> Unit,
     onPreview: (MediaInfo) -> Unit,
     onSaveImages: (MediaInfo, List<ImageItem>) -> Unit,
 ) {
     val canVideo = info.videoOptions.isNotEmpty()
-    // Un post solo con fotos abre directo la selección de fotos
-    var photos by remember { mutableStateOf(!canVideo && info.images.isNotEmpty()) }
+    // Un post solo con fotos, o un carrusel, abre directo la selección de su contenido
+    var photos by remember { mutableStateOf(info.images.isNotEmpty() && (!canVideo || info.images.size > 1)) }
     if (photos) {
         PhotosContent(info, onSaveImages, onBack = if (canVideo) ({ photos = false }) else null)
         return
@@ -181,6 +183,11 @@ private fun ReadyContent(
     var audioMode by remember { mutableStateOf(!canVideo) }
     var videoSel by remember { mutableStateOf(info.videoOptions.firstOrNull { (it.height ?: 0) <= 1080 } ?: info.videoOptions.firstOrNull()) }
     var audioSel by remember { mutableStateOf(AudioFormat.MP3_192) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { com.lumen.downloader.util.Prefs(context) }
+    // Solo si hay de dónde aprender: subtítulos en inglés o una canción (letra)
+    val canLearn = info.platform == Platform.YOUTUBE && com.lumen.downloader.learn.Transcripts.canLearn(info)
+    var learn by remember { mutableStateOf(prefs.learnOnDownload) }
 
     Column {
         // Encabezado
@@ -206,7 +213,9 @@ private fun ReadyContent(
         }
         if (info.images.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            GhostButton("Fotos del post (${info.images.size})", Modifier.fillMaxWidth(), icon = Icons.Rounded.PhotoLibrary) { photos = true }
+            val label = if (info.images.any { it.isVideo }) "Elegir del carrusel (${postCountLabel(info.images)})"
+            else "Fotos del post (${info.images.size})"
+            GhostButton(label, Modifier.fillMaxWidth(), icon = Icons.Rounded.PhotoLibrary) { photos = true }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -245,13 +254,49 @@ private fun ReadyContent(
             }
         }
 
+        if (canLearn) {
+            Spacer(Modifier.height(12.dp))
+            LearnToggle(learn) {
+                learn = it
+                prefs.learnOnDownload = it // se recuerda para la próxima
+            }
+        }
+
         Spacer(Modifier.height(18.dp))
         val label = if (audioMode) "Descargar ${audioSel.ext.uppercase()}"
         else "Descargar ${videoSel?.label ?: ""}".trim()
         GradientButton(label, Modifier.fillMaxWidth(), icon = Icons.Rounded.Download, height = 56.dp) {
-            if (audioMode) onDownload(info, DownloadChoice.Audio(audioSel))
-            else videoSel?.let { onDownload(info, DownloadChoice.Video(it)) }
+            val withLesson = canLearn && learn
+            if (audioMode) onDownload(info, DownloadChoice.Audio(audioSel), withLesson)
+            else videoSel?.let { onDownload(info, DownloadChoice.Video(it), withLesson) }
         }
+    }
+}
+
+/** Interruptor para guardar también lo necesario para Aprender inglés. */
+@Composable
+private fun LearnToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (checked) Lumen.AccentSoft else androidx.compose.ui.graphics.SolidColor(Lumen.SurfaceHigh))
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.School, null, tint = if (checked) Lumen.Violet else Lumen.TextLow, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Preparar para aprender inglés", style = MaterialTheme.typography.titleSmall, color = Lumen.TextHigh)
+            Text(
+                if (checked) "Guarda la transcripción o letra traducida para usarla sin internet"
+                else "Solo se descarga para ver o escuchar",
+                color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        androidx.compose.material3.Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Lumen.Violet, checkedThumbColor = Color.White),
+        )
     }
 }
 

@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.semantics.Role
+import com.lumen.downloader.ui.screens.ChannelAvatar
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
@@ -68,6 +71,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.School
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.lumen.downloader.learn.Transcripts
+import com.lumen.downloader.ui.learn.LearnPanel
+import com.lumen.downloader.ui.learn.LearnViewModel
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Check
@@ -146,6 +157,8 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
     val aspect = playback.aspect ?: stream?.aspect
 
     var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var learning by rememberSaveable { mutableStateOf(false) }
+    val learnVm: LearnViewModel = viewModel()
     var controls by remember { mutableStateOf(true) }
 
     LaunchedEffect(item.url) { vm.resolve(item.url) }
@@ -311,6 +324,28 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
                 }
                 videoArea(Modifier.fillMaxWidth().height(videoHeight))
 
+                // Videos con subtítulos en inglés: pestaña para aprender inglés con la transcripción
+                val canLearn = info != null && Transcripts.canLearn(info)
+                if (canLearn) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PreviewTab("Detalles", Icons.Rounded.Info, selected = !learning, Modifier.weight(1f)) { learning = false }
+                        PreviewTab("Aprender inglés", Icons.Rounded.School, selected = learning, Modifier.weight(1f)) { learning = true }
+                    }
+                }
+                if (canLearn && learning && info != null) {
+                    LearnPanel(
+                        vm = vm, learn = learnVm, key = item.url, title = info.title,
+                        onOpen = { learnVm.open(item.url, info) },
+                        onRetry = { learnVm.retry(item.url, info) },
+                        player = player, mine = mine,
+                        isPlaying = playback.isPlaying,
+                        onStartPlayback = playOrPause,
+                        modifier = Modifier.weight(1f),
+                        clipSource = info.stream?.let { com.lumen.downloader.learn.Clips.Source.Stream(it) },
+                    )
+                    return@Column
+                }
+
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PlatformBadge(platform)
@@ -334,13 +369,21 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
                         maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                     val meta = listOfNotNull(
-                        info?.uploader ?: item.channel,
                         Fmt.views(item.views).ifBlank { null },
+                        Fmt.ago(info?.publishedAt ?: item.publishedAt).ifBlank { null },
+                        info?.likes?.let { "${Fmt.count(it)} me gusta" },
                         Fmt.duration(info?.durationSec ?: item.durationSec).ifBlank { null },
                     )
                     if (meta.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
                         Text(meta.joinToString(" · "), color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    val uploader = info?.uploader ?: item.channel
+                    if (uploader != null) {
+                        val channelUrl = info?.channelUrl ?: item.channelUrl
+                        Spacer(Modifier.height(14.dp))
+                        ChannelLine(uploader, item.channelAvatar, onOpen = channelUrl?.let { url -> { vm.openVideoChannel(url, uploader, item.channelAvatar) } })
                     }
 
                     Spacer(Modifier.height(20.dp))
@@ -416,6 +459,21 @@ private fun SubtitleMenu(
 }
 
 @Composable
+private fun PreviewTab(text: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(40.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Lumen.Violet else Lumen.Surface)
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (selected) Color.White else Lumen.TextMid, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = if (selected) Color.White else Lumen.TextMid, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 internal fun OverlayButton(icon: ImageVector, description: String, size: Int, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(maxOf(48, size + 14).dp)) {
         Icon(icon, description, tint = Color.White, modifier = Modifier.size(size.dp))
@@ -430,5 +488,27 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, action: @Compos
     ) {
         Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         action()
+    }
+}
+
+/** Quién subió el video; si es un canal de YouTube, al tocarlo se abre con todo su contenido. */
+@Composable
+private fun ChannelLine(name: String, avatar: String?, onOpen: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Ver el canal", role = Role.Button, onClick = onOpen) else Modifier)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChannelAvatar(avatar, name, 40.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = Lumen.TextHigh,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (onOpen != null) {
+            Text("Ver canal", color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Lumen.TextMid)
+        }
     }
 }

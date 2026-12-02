@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -58,6 +59,8 @@ fun AudioPlayer(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    /** Abre Aprender inglés (solo si este audio tiene la lección guardada) */
+    onStudy: (() -> Unit)? = null,
 ) {
     val progress = rememberProgress(player, state.mediaId)
 
@@ -76,6 +79,9 @@ fun AudioPlayer(
                     "Reproduciendo", color = Lumen.TextMid, style = MaterialTheme.typography.labelLarge,
                     textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
                 )
+                if (onStudy != null) {
+                    IconButton(onClick = onStudy) { Icon(Icons.Rounded.School, "Aprender inglés", tint = Lumen.Violet) }
+                }
                 IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, "Compartir", tint = Lumen.TextHigh) }
             }
 

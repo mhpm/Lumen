@@ -104,6 +104,8 @@ fun MediaRow(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** Etiquetas del archivo (se muestran hasta 3) */
+    tags: List<com.lumen.downloader.library.Tag> = emptyList(),
 ) {
     val shape = RoundedCornerShape(18.dp)
     Row(
@@ -131,6 +133,10 @@ fun MediaRow(
                 color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { tags.take(3).forEach { TagChip(it) } }
+            }
         }
         if (selected != null) {
             Checkbox(checked = selected, onCheckedChange = { onClick() })

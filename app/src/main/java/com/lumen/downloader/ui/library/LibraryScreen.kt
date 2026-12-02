@@ -70,6 +70,17 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumen.downloader.library.MediaEntry
 import com.lumen.downloader.library.PlaylistSummary
+import com.lumen.downloader.library.FolderSummary
+import com.lumen.downloader.library.Tag
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOff
 import com.lumen.downloader.ui.MainViewModel
 import com.lumen.downloader.ui.components.EmptyState
 import com.lumen.downloader.ui.components.GhostButton
@@ -81,7 +92,7 @@ import com.lumen.downloader.util.shareMedia
 import java.text.Collator
 
 private enum class Section(val label: String) {
-    MUSIC("Música"), VIDEOS("Videos"), FAVORITES("Favoritos"), PLAYLISTS("Listas")
+    MUSIC("Música"), VIDEOS("Videos"), FAVORITES("Favoritos"), FOLDERS("Carpetas"), PLAYLISTS("Listas")
 }
 
 private enum class SortOrder(val label: String) {
@@ -107,7 +118,11 @@ fun LibraryScreen(
 ) {
     val media by library.media.collectAsStateWithLifecycle()
     val playlists by library.playlists.collectAsStateWithLifecycle()
+    val folders by library.folders.collectAsStateWithLifecycle()
+    val tags by library.tags.collectAsStateWithLifecycle()
+    val tagsByMedia by library.tagsByMedia.collectAsStateWithLifecycle()
     var section by rememberSaveable { mutableStateOf(Section.MUSIC) }
+    val organize = Organize(folders.orEmpty(), tags, tagsByMedia)
 
     // Al volver a la pantalla se detecta lo que se haya borrado o agregado fuera de Lumen
     LifecycleResumeEffect(Unit) {
@@ -147,6 +162,8 @@ fun LibraryScreen(
             }
         } else if (section == Section.PLAYLISTS) {
             PlaylistsSection(library, vm, playlists.orEmpty(), onOpenPlaylist)
+        } else if (section == Section.FOLDERS) {
+            FoldersSection(vm, library, all, playlists.orEmpty(), organize)
         } else {
             val items = when (section) {
                 Section.MUSIC -> all.filter { it.isAudio }
@@ -155,11 +172,18 @@ fun LibraryScreen(
             }
             // Cada sección conserva su propia búsqueda y selección
             androidx.compose.runtime.key(section) {
-                MediaSection(vm, library, section, items, playlists.orEmpty())
+                MediaSection(vm, library, section, items, playlists.orEmpty(), organize)
             }
         }
     }
 }
+
+/** Carpetas y etiquetas que necesitan las listas de la biblioteca. */
+private data class Organize(
+    val folders: List<FolderSummary>,
+    val tags: List<Tag>,
+    val tagsByMedia: Map<String, List<Tag>>,
+)
 
 @Composable
 private fun MediaSection(
@@ -168,18 +192,73 @@ private fun MediaSection(
     section: Section,
     items: List<MediaEntry>,
     playlists: List<PlaylistSummary>,
+    organize: Organize,
+    /** Dentro de una carpeta: su id (para "Sacar de la carpeta") */
+    folderId: Long? = null,
 ) {
     val context = LocalContext.current
     val playback by vm.playerConnection.state.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var order by rememberSaveable { mutableStateOf(SortOrder.RECENT) }
+    var tagFilter by rememberSaveable { mutableStateOf<Long?>(null) }
     var selection by remember { mutableStateOf(emptySet<String>()) }
     var toDelete by remember { mutableStateOf<List<MediaEntry>?>(null) }
     var toPlaylist by remember { mutableStateOf<List<MediaEntry>?>(null) }
+    var toFolder by remember { mutableStateOf<List<MediaEntry>?>(null) }
+    var toTag by remember { mutableStateOf<List<MediaEntry>?>(null) }
+    var toTrim by remember { mutableStateOf<MediaEntry?>(null) }
 
-    val shown = remember(items, query, order) {
+    // Solo las etiquetas que tiene algo de esta sección
+    val sectionTags = remember(items, organize) {
+        val used = items.flatMapTo(HashSet()) { e -> organize.tagsByMedia[e.id].orEmpty().map { it.id } }
+        organize.tags.filter { it.id in used }
+    }
+    val activeTag = tagFilter?.takeIf { id -> sectionTags.any { it.id == id } }
+    val shown = remember(items, query, order, activeTag, organize.tagsByMedia) {
         items.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
+            .filter { e -> activeTag == null || organize.tagsByMedia[e.id].orEmpty().any { it.id == activeTag } }
             .sortedBy(order)
+    }
+
+    toFolder?.let { entries ->
+        FolderPickerDialog(
+            organize.folders,
+            current = entries.map { it.folderId }.distinct().singleOrNull(),
+            onPick = {
+                library.moveToFolder(entries, it)
+                selection = emptySet()
+                toFolder = null
+            },
+            onCreate = {
+                library.createFolder(it, entries)
+                selection = emptySet()
+                toFolder = null
+            },
+            onDismiss = { toFolder = null },
+        )
+    }
+    toTag?.let { entries ->
+        TagsDialog(
+            entries, organize.tags, organize.tagsByMedia,
+            onToggle = { tag, on -> library.setTag(tag, entries, on) },
+            onCreate = { library.createTag(it, entries) },
+            onDelete = { library.deleteTag(it) },
+            onDismiss = {
+                selection = emptySet()
+                toTag = null
+            },
+        )
+    }
+    toTrim?.let { entry ->
+        TrimDialog(
+            entry,
+            onPausePlayer = vm.playerConnection::pause,
+            onTrim = { start, end, fade ->
+                vm.trimAudio(entry, start, end, fade)
+                toTrim = null
+            },
+            onDismiss = { toTrim = null },
+        )
     }
     // Solo cuenta lo que sigue visible: nunca se actúa sobre algo que no se ve
     val selected = shown.filter { it.id in selection }
@@ -219,6 +298,10 @@ private fun MediaSection(
         val (icon, title, subtitle) = when (section) {
             Section.MUSIC -> Triple(Icons.Rounded.MusicNote, "Aún no tienes música", "Descarga el audio de un video y aparecerá aquí.")
             Section.VIDEOS -> Triple(Icons.Rounded.Movie, "Aún no tienes videos", "Los videos que descargues aparecerán aquí.")
+            Section.FOLDERS -> Triple(
+                Icons.Rounded.Folder, "Carpeta vacía",
+                "En Música o Videos, abre el menú ⋮ de una canción y elige «Mover a carpeta».",
+            )
             else -> Triple(Icons.Rounded.FavoriteBorder, "Sin favoritos todavía", "Toca el corazón en cualquier canción o video.")
         }
         EmptyState(icon, title, subtitle, Modifier.fillMaxWidth().padding(top = 32.dp))
@@ -237,10 +320,13 @@ private fun MediaSection(
                     selection = emptySet()
                 },
                 onAddToPlaylist = { toPlaylist = selected },
+                onMoveToFolder = { toFolder = selected },
+                onTag = { toTag = selected },
                 onDelete = { toDelete = selected },
             )
         } else {
             SearchAndSort(query, { query = it }, order, { order = it })
+            if (sectionTags.isNotEmpty()) TagFilterRow(sectionTags, activeTag) { tagFilter = it }
             if (shown.isNotEmpty()) {
                 Row(
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
@@ -282,10 +368,19 @@ private fun MediaSection(
                     onClick = { if (selecting) toggleSelection() else vm.play(entry, shown) },
                     onLongClick = toggleSelection,
                     onToggleFavorite = { library.toggleFavorite(entry.id) },
-                    actions = listOf(
+                    tags = organize.tagsByMedia[entry.id].orEmpty(),
+                    actions = listOfNotNull(
                         MenuAction("Reproducir a continuación", Icons.AutoMirrored.Rounded.PlaylistPlay) { vm.playNext(entry) },
                         MenuAction("Añadir a la cola", Icons.AutoMirrored.Rounded.QueueMusic) { vm.addToQueue(listOf(entry)) },
                         MenuAction("Añadir a una lista", Icons.AutoMirrored.Rounded.PlaylistAdd) { toPlaylist = listOf(entry) },
+                        MenuAction("Mover a carpeta", Icons.Rounded.DriveFileMove) { toFolder = listOf(entry) },
+                        MenuAction("Sacar de la carpeta", Icons.Rounded.FolderOff) {
+                            library.moveToFolder(listOf(entry), null)
+                        }.takeIf { folderId != null },
+                        MenuAction("Etiquetas", Icons.AutoMirrored.Rounded.Label) { toTag = listOf(entry) },
+                        MenuAction("Recortar", Icons.Rounded.ContentCut) { toTrim = entry }.takeIf { entry.isAudio },
+                        MenuAction("Preparar para aprender inglés", Icons.Rounded.School) { vm.prepareLesson(entry) }
+                            .takeIf { entry.platform == com.lumen.downloader.util.Platform.YOUTUBE },
                         MenuAction("Seleccionar", Icons.Rounded.Checklist) { toggleSelection() },
                         MenuAction("Compartir", Icons.Rounded.Share) { shareMedia(context, entry) },
                         MenuAction("Abrir con otra app", Icons.AutoMirrored.Rounded.OpenInNew) { openWithOtherApp(context, entry) },
@@ -305,6 +400,8 @@ private fun SelectionBar(
     onSelectAll: () -> Unit,
     onFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onTag: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Row(
@@ -321,7 +418,13 @@ private fun SelectionBar(
             tint = Lumen.Pink, onClick = onFavorite,
         )
         BarButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "Añadir a una lista", onClick = onAddToPlaylist)
-        BarButton(Icons.Rounded.Delete, "Eliminar del teléfono", tint = Lumen.Danger, onClick = onDelete)
+        OverflowMenu(
+            listOf(
+                MenuAction("Mover a carpeta", Icons.Rounded.DriveFileMove, onClick = onMoveToFolder),
+                MenuAction("Etiquetas", Icons.AutoMirrored.Rounded.Label, onClick = onTag),
+                MenuAction("Eliminar del teléfono", Icons.Rounded.Delete, danger = true, onClick = onDelete),
+            )
+        )
     }
 }
 
@@ -454,6 +557,123 @@ private fun PlaylistsSection(
                     listOf(
                         MenuAction("Cambiar nombre", Icons.Rounded.Edit) { renaming = summary },
                         MenuAction("Eliminar lista", Icons.Rounded.Delete, danger = true) { deleting = summary },
+                    )
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Carpetas
+
+@Composable
+private fun FoldersSection(
+    vm: MainViewModel,
+    library: LibraryViewModel,
+    all: List<MediaEntry>,
+    playlists: List<PlaylistSummary>,
+    organize: Organize,
+) {
+    var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<FolderSummary?>(null) }
+    var deleting by remember { mutableStateOf<FolderSummary?>(null) }
+    val open = organize.folders.firstOrNull { it.folder.id == openId }
+
+    if (creating) {
+        NameDialog("Nueva carpeta", "Crear", onConfirm = { library.createFolder(it); creating = false }, onDismiss = { creating = false })
+    }
+    renaming?.let { f ->
+        NameDialog(
+            "Cambiar nombre", "Guardar", initial = f.folder.name,
+            onConfirm = { library.renameFolder(f.folder.id, it); renaming = null },
+            onDismiss = { renaming = null },
+        )
+    }
+    deleting?.let { f ->
+        ConfirmDialog(
+            title = "¿Eliminar la carpeta?",
+            message = "Se eliminará «${f.folder.name}». Las canciones y videos no se borran: quedan sin carpeta.",
+            confirmLabel = "Eliminar carpeta",
+            onConfirm = {
+                library.deleteFolder(f.folder.id)
+                if (openId == f.folder.id) openId = null
+                deleting = null
+            },
+            onDismiss = { deleting = null },
+        )
+    }
+
+    // Dentro de una carpeta: su contenido (música y videos) con las mismas acciones de siempre
+    if (open != null) {
+        BackHandler { openId = null }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BarButton(Icons.AutoMirrored.Rounded.ArrowBack, "Volver a carpetas") { openId = null }
+                Icon(Icons.Rounded.Folder, null, tint = Lumen.Violet, modifier = Modifier.padding(horizontal = 6.dp))
+                Text(
+                    open.folder.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                OverflowMenu(
+                    listOf(
+                        MenuAction("Cambiar nombre", Icons.Rounded.Edit) { renaming = open },
+                        MenuAction("Eliminar carpeta", Icons.Rounded.Delete, danger = true) { deleting = open },
+                    )
+                )
+            }
+            androidx.compose.runtime.key(open.folder.id) {
+                MediaSection(
+                    vm, library, Section.FOLDERS, all.filter { it.folderId == open.folder.id }, playlists, organize,
+                    folderId = open.folder.id,
+                )
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "new", contentType = "new") {
+            GhostButton("Nueva carpeta", Modifier.fillMaxWidth(), icon = Icons.Rounded.CreateNewFolder) { creating = true }
+        }
+        if (organize.folders.isEmpty()) {
+            item(key = "empty", contentType = "empty") {
+                EmptyState(
+                    Icons.Rounded.Folder, "Sin carpetas todavía",
+                    "Agrupa tu música y tus videos como quieras: «Gym», «Viaje», «Alabanza»…",
+                    Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        items(organize.folders, key = { it.folder.id }, contentType = { "folder" }) { f ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Lumen.Surface)
+                    .clickable { openId = f.folder.id }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 2.dp)
+                    .animateItem(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(width = 88.dp, height = 56.dp).clip(RoundedCornerShape(12.dp)).background(Lumen.AccentSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (f.cover != null) Thumb(f.cover, Modifier.fillMaxSize(), corner = 12.dp)
+                    Icon(
+                        Icons.Rounded.Folder, null, tint = Color.White,
+                        modifier = Modifier.size(30.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(5.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(f.folder.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(countLabel(f.itemCount), color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
+                }
+                OverflowMenu(
+                    listOf(
+                        MenuAction("Cambiar nombre", Icons.Rounded.Edit) { renaming = f },
+                        MenuAction("Eliminar carpeta", Icons.Rounded.Delete, danger = true) { deleting = f },
                     )
                 )
             }

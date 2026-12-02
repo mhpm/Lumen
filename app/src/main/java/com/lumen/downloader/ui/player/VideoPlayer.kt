@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -90,6 +91,8 @@ fun VideoPlayer(
     onShare: () -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
+    /** Abre Aprender inglés (solo si este video tiene la lección guardada) */
+    onStudy: (() -> Unit)? = null,
 ) {
     val pip = rememberPipController(state.aspectRatio, autoEnter = state.isPlaying)
     val presentation = rememberPresentationState(player)
@@ -167,6 +170,7 @@ fun VideoPlayer(
                 onShare = onShare,
                 isFavorite = isFavorite,
                 onToggleFavorite = onToggleFavorite,
+                onStudy = onStudy,
             )
         }
     }
@@ -186,6 +190,7 @@ private fun VideoControls(
     onShare: () -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
+    onStudy: (() -> Unit)?,
 ) {
     val progress = rememberProgress(player, state.mediaId)
     val activity = LocalActivity.current
@@ -211,6 +216,7 @@ private fun VideoControls(
                 if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 if (isFavorite) "Quitar de favoritos" else "Añadir a favoritos",
             ) { act(onToggleFavorite) }
+            if (onStudy != null) ControlButton(Icons.Rounded.School, "Aprender inglés", onClick = onStudy)
             ControlButton(Icons.Rounded.Share, "Compartir", onClick = onShare)
             if (pip.isSupported) {
                 ControlButton(Icons.Rounded.PictureInPictureAlt, "Ventana flotante", onClick = pip.enter)

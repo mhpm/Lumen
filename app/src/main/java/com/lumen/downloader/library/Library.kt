@@ -54,7 +54,7 @@ object Library {
                 dao.updateMedia(
                     entry.copy(
                         id = old.id, isFavorite = old.isFavorite, addedAt = old.addedAt,
-                        durationMs = duration,
+                        durationMs = duration, folderId = entry.folderId ?: old.folderId,
                     )
                 )
             }
@@ -108,6 +108,7 @@ object Library {
     suspend fun deleteFiles(entries: List<MediaEntry>): List<MediaEntry> = withContext(Dispatchers.IO) {
         mutex.withLock {
             val deleted = entries.filter { MediaFiles.delete(app, it.uri) }
+            deleted.forEach { com.lumen.downloader.learn.Lessons.delete(app, it.id) }
             deleted.map { it.id }.chunked(SQL_CHUNK).forEach { dao.deleteMedia(it) }
             Downloads.forgetFiles(deleted.mapTo(HashSet()) { it.uri })
             deleted
@@ -118,6 +119,57 @@ object Library {
 
     suspend fun setFavorite(ids: List<String>, favorite: Boolean) {
         ids.chunked(SQL_CHUNK).forEach { dao.setFavorite(it, favorite) }
+    }
+
+    // ---------------------------------------------------------------- Mis palabras
+
+    fun observeWords(): Flow<List<SavedWord>> = dao.observeWords()
+
+    suspend fun saveWord(word: SavedWord): Long = dao.insertWord(word)
+
+    suspend fun deleteWord(id: Long) = dao.deleteWord(id)
+
+    suspend fun scheduleWord(id: Long, box: Int, dueAt: Long) = dao.scheduleWord(id, box, dueAt)
+
+    // ---------------------------------------------------------------- Carpetas
+
+    fun observeFolders(): Flow<List<FolderSummary>> = dao.observeFolders()
+
+    suspend fun createFolder(name: String): Long = dao.insertFolder(Folder(name = name))
+
+    suspend fun renameFolder(id: Long, name: String) = dao.renameFolder(id, name)
+
+    suspend fun deleteFolder(id: Long) = dao.deleteFolder(id)
+
+    /** [folderId] null = quitar de su carpeta. */
+    suspend fun moveToFolder(ids: List<String>, folderId: Long?) {
+        ids.chunked(SQL_CHUNK).forEach { dao.moveToFolder(it, folderId) }
+    }
+
+    // ---------------------------------------------------------------- Etiquetas
+
+    /** Colores de las etiquetas, en orden de creación. */
+    val TAG_COLORS = listOf(
+        0xFF8B5CF6, 0xFFEC4899, 0xFF22C55E, 0xFFF59E0B, 0xFF38BDF8, 0xFFEF4444, 0xFF14B8A6, 0xFFA3E635,
+    )
+
+    fun observeTags(): Flow<List<Tag>> = dao.observeTags()
+
+    fun observeMediaTags(): Flow<List<MediaTag>> = dao.observeMediaTags()
+
+    suspend fun createTag(name: String): Long {
+        val color = TAG_COLORS[dao.tagCount() % TAG_COLORS.size]
+        return dao.insertTag(Tag(name = name, color = color))
+    }
+
+    suspend fun renameTag(id: Long, name: String) = dao.renameTag(id, name)
+
+    suspend fun deleteTag(id: Long) = dao.deleteTag(id)
+
+    /** Pone o quita la etiqueta [tagId] a esos archivos. */
+    suspend fun setTag(tagId: Long, ids: List<String>, tagged: Boolean) {
+        if (tagged) dao.insertMediaTags(ids.map { MediaTag(it, tagId) })
+        else ids.chunked(SQL_CHUNK).forEach { dao.removeMediaTags(tagId, it) }
     }
 
     // ---------------------------------------------------------------- Listas

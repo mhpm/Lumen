@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lumen.downloader.account.YoutubeAccount
+import com.lumen.downloader.edit.AudioTrimmer
 import com.lumen.downloader.engine.AccountFeed
 import com.lumen.downloader.download.DownloadItem
 import com.lumen.downloader.download.Downloads
@@ -240,8 +241,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _sheet.value = null
     }
 
-    fun download(info: MediaInfo, choice: DownloadChoice) {
-        Downloads.enqueue(info, choice)
+    fun download(info: MediaInfo, choice: DownloadChoice, learn: Boolean) {
+        Downloads.enqueue(info, choice, learn)
         _sheet.value = null
         _toast.tryEmit(if (choice is DownloadChoice.Audio) "Descargando audio…" else "Descargando video…")
     }
@@ -582,6 +583,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * El canal que subió un video (al tocar su foto en los resultados o en la vista previa).
+     * Lo que estaba encima (vista previa, playlist) se cierra para que el canal quede a la vista;
+     * si ya era ese canal el abierto, solo se vuelve a él.
+     */
+    fun openVideoChannel(channelUrl: String, name: String?, avatar: String?) {
+        closePreview()
+        closePlaylist()
+        if (_channel.value?.source?.url == channelUrl) return
+        openChannel(
+            SearchResult(
+                id = channelUrl, url = channelUrl, title = name.orEmpty(), channel = null,
+                durationSec = 0, views = null, thumbnail = avatar, isChannel = true,
+            ),
+        )
+    }
+
     fun closeChannel() {
         channelJobs.values.forEach { it.cancel() }
         channelJobs.clear()
@@ -668,10 +686,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _toast.tryEmit(if (count == 1) "1 descarga en cola" else "$count descargas en cola")
     }
 
-    fun saveImages(info: MediaInfo, images: List<ImageItem>) {
-        if (images.isEmpty()) return
+    /** Lo elegido de un post: las fotos se guardan directo y los videos van a Descargas. */
+    fun saveImages(info: MediaInfo, selection: List<ImageItem>) {
+        if (selection.isEmpty()) return
         _sheet.value = null
-        _toast.tryEmit(if (images.size == 1) "Guardando la foto…" else "Guardando ${images.size} fotos…")
+        val videos = selection.filter { it.isVideo }
+        val images = selection.filterNot { it.isVideo }
+        if (videos.isNotEmpty()) {
+            val count = Downloads.enqueueCarouselVideos(info, videos)
+            if (images.isEmpty()) {
+                _toast.tryEmit(if (count == 1) "Descargando el video…" else "Descargando $count videos…")
+                return
+            }
+        }
+        if (images.isEmpty()) return
+        _toast.tryEmit(
+            when {
+                videos.isNotEmpty() -> "Guardando ${images.size} foto(s) y descargando ${videos.size} video(s)…"
+                images.size == 1 -> "Guardando la foto…"
+                else -> "Guardando ${images.size} fotos…"
+            }
+        )
         viewModelScope.launch {
             val saved = ImageSaver.save(getApplication(), images, info.title)
             _toast.emit(
@@ -968,6 +1003,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Borra del teléfono. La interfaz ya pidió confirmación. */
+    /** Arma la lección de inglés de algo ya descargado (necesita internet esta vez). */
+    fun prepareLesson(entry: MediaEntry) {
+        _toast.tryEmit("Preparando la lección de «${entry.title}»…")
+        viewModelScope.launch { _toast.emit(Downloads.prepareLessonNow(entry.id)) }
+    }
+
+    /** Muestra un aviso (de otras pantallas, como Aprender inglés). */
+    fun message(text: String) {
+        _toast.tryEmit(text)
+    }
+
+    /** Guarda un recorte de la canción como un archivo nuevo (el original no se toca). */
+    fun trimAudio(entry: MediaEntry, startMs: Long, endMs: Long, fade: Boolean) {
+        _toast.tryEmit("Recortando «${entry.title}»…")
+        viewModelScope.launch {
+            try {
+                AudioTrimmer.trim(getApplication(), entry, startMs, endMs, fade)
+                _toast.emit("Recorte guardado en Music/Lumen")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("LumenTrim", "trim failed", e)
+                _toast.emit(e.message ?: "No se pudo recortar")
+            }
+        }
+    }
+
     fun deleteMedia(entries: List<MediaEntry>) {
         viewModelScope.launch {
             val deleted = Library.deleteFiles(entries)

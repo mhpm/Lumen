@@ -18,8 +18,8 @@ android {
         applicationId = "com.lumen.downloader"
         minSdk = 26
         targetSdk = 37
-        versionCode = 20
-        versionName = "0.12.0"
+        versionCode = 39
+        versionName = "0.22.0"
     }
 
     // Solo arm64-v8a: el de los teléfonos de los últimos años. Un único APK, más rápido de compilar.
@@ -91,6 +91,8 @@ dependencies {
     implementation(libs.androidx.room3.runtime)
     implementation(libs.androidx.sqlite.framework)
     implementation(libs.androidx.webkit)
+    implementation(libs.mlkit.translate)
+    testImplementation(libs.junit)
     ksp(libs.androidx.room3.compiler)
 
     // Miniaturas (Coil 3 necesita el módulo de red aparte)

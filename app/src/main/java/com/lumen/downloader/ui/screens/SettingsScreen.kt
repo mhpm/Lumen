@@ -21,6 +21,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import android.content.Intent
+import android.net.Uri
+import com.lumen.downloader.learn.DeepL
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Bolt
 import com.lumen.downloader.ui.components.GhostButton
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -123,6 +134,8 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
+        DeepLCard(prefs)
+
         LumenCard(Modifier.fillMaxWidth()) {
             Column {
                 Header(Icons.Rounded.ContentPaste, "Enlaces copiados")
@@ -184,7 +197,7 @@ fun SettingsScreen(vm: MainViewModel) {
         LumenCard(Modifier.fillMaxWidth()) {
             Column {
                 Header(Icons.Rounded.Info, "Acerca de")
-                Text("Lumen 0.12.0 · uso personal · motor yt-dlp + FFmpeg", color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
+                Text("Lumen 0.22.0 · uso personal · motor yt-dlp + FFmpeg", color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -213,5 +226,95 @@ private fun ToggleRow(text: String, checked: Boolean, onChange: (Boolean) -> Uni
             checked = checked, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedTrackColor = Lumen.Violet, checkedThumbColor = Color.White),
         )
+    }
+}
+
+/**
+ * Traducción más precisa para Aprender inglés: la clave gratuita de DeepL del usuario.
+ * Se guarda solo en este teléfono y solo se envía a DeepL.
+ */
+@Composable
+private fun DeepLCard(prefs: Prefs) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf(prefs.deeplKey) }
+    var input by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var learnOnDownload by remember { mutableStateOf(prefs.learnOnDownload) }
+
+    fun check(key: String) {
+        checking = true
+        scope.launch {
+            status = try {
+                val (used, limit) = DeepL.usage(key)
+                "Funciona · usados ${"%,d".format(used)} de ${"%,d".format(limit)} caracteres este mes"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.message ?: "No se pudo comprobar la clave"
+            }
+            checking = false
+        }
+    }
+    LaunchedEffect(Unit) { if (saved.isNotBlank()) check(saved) }
+
+    LumenCard(Modifier.fillMaxWidth()) {
+        Column {
+            Header(Icons.Rounded.Translate, "Aprender inglés")
+            ToggleRow("Prepararlo al descargar (descargas rápidas y playlists)", learnOnDownload) {
+                learnOnDownload = it; prefs.learnOnDownload = it
+            }
+            Text(
+                "En la hoja de descarga puedes elegirlo para cada video o canción.",
+                color = Lumen.TextLow, style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("Traducción", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (saved.isBlank()) "Ahora traduce el traductor del teléfono. Con una clave gratis de DeepL las traducciones son mucho más precisas y naturales."
+                else "Traduciendo con DeepL. Si falla o se acaba el mes, Lumen usa el traductor del teléfono.",
+                color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall,
+            )
+            status?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, color = if (it.startsWith("Funciona")) Lumen.Mint else Lumen.Amber, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(10.dp))
+            if (saved.isBlank()) {
+                OutlinedTextField(
+                    value = input, onValueChange = { input = it.trim() }, singleLine = true,
+                    placeholder = { Text("Pega tu clave de DeepL") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton("Conseguir clave", Modifier.weight(1f), icon = Icons.AutoMirrored.Rounded.OpenInNew) {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.deepl.com/pro-api")))
+                        }
+                    }
+                    GradientButton("Guardar", Modifier.weight(1f), height = 48.dp, enabled = input.isNotBlank() && !checking) {
+                        prefs.deeplKey = input
+                        saved = input
+                        input = ""
+                        check(saved)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Crea una cuenta gratis en DeepL (plan API Free: 500 000 caracteres al mes, sobra para muchos videos) y copia la clave de tu cuenta.",
+                    color = Lumen.TextLow, style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                GhostButton("Quitar clave", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) {
+                    prefs.deeplKey = ""
+                    saved = ""
+                    status = null
+                }
+            }
+        }
     }
 }

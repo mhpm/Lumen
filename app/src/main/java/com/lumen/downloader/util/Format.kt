@@ -44,5 +44,31 @@ object Fmt {
         }
     }
 
+    /** Cuánto hace que se publicó, como en YouTube: "hace 8 días". */
+    fun ago(epochSec: Long?, now: Long = System.currentTimeMillis() / 1000): String {
+        if (epochSec == null || epochSec <= 0) return ""
+        val s = (now - epochSec).coerceAtLeast(0)
+        fun unit(n: Long, one: String, many: String) = "hace $n ${if (n == 1L) one else many}"
+        return when {
+            s < 60 -> "hace un momento"
+            s < 3_600 -> unit(s / 60, "minuto", "minutos")
+            s < 86_400 -> unit(s / 3_600, "hora", "horas")
+            s < 7 * 86_400 -> unit(s / 86_400, "día", "días")
+            s < 30 * 86_400 -> unit(s / (7 * 86_400), "semana", "semanas")
+            s < 365 * 86_400 -> unit(s / (30 * 86_400), "mes", "meses")
+            else -> unit(s / (365 * 86_400), "año", "años")
+        }
+    }
+
+    /** "1.2 mil", "3.4 M": para me gusta. */
+    fun count(n: Long?): String {
+        if (n == null) return ""
+        return when {
+            n >= 1_000_000 -> String.format(Locale.US, "%.1f M", n / 1e6).replace(".0 ", " ")
+            n >= 1_000 -> String.format(Locale.US, "%.1f mil", n / 1e3).replace(".0 ", " ")
+            else -> n.toString()
+        }
+    }
+
     fun eta(sec: Long): String = if (sec <= 0) "" else "quedan ${duration(sec)}"
 }

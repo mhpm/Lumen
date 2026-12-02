@@ -22,6 +22,24 @@ data class MediaInfo(
     val images: List<ImageItem> = emptyList(),
     /** Subtítulos disponibles para la vista previa (vacío si no tiene). */
     val subtitles: List<SubtitleTrack> = emptyList(),
+    /** En un carrusel, la posición (desde 1) del video que se descarga con "Video"; null si no es carrusel. */
+    val videoIndex: Int? = null,
+    /** Canción: nombre y artista (de YouTube Music); null si no se sabe */
+    val track: String? = null,
+    val artist: String? = null,
+    /** Es música (para buscar su letra al aprender inglés) */
+    val isMusic: Boolean = false,
+    /** Me gusta (YouTube los da al analizar; null si el autor los oculta) */
+    val likes: Long? = null,
+    /** Cuándo se publicó (segundos desde 1970); null si no se sabe */
+    val publishedAt: Long? = null,
+    /**
+     * Idioma de la pista de audio que hay que usar en vez de la "original", cuando la original es
+     * un señuelo casi en silencio (ver Engine.decoyAudio); null para usar la original.
+     */
+    val audioLanguage: String? = null,
+    /** Página del canal de YouTube que lo subió; null si no es de YouTube */
+    val channelUrl: String? = null,
 )
 
 /** Un idioma de subtítulos. [url] es un archivo WebVTT. */
@@ -86,6 +104,15 @@ data class SearchResult(
     /** Canal de YouTube */
     val isChannel: Boolean = false,
     val subscribers: Long? = null,
+    /** Cuándo se publicó (segundos desde 1970, aproximado como en YouTube: "hace 8 días") */
+    val publishedAt: Long? = null,
+    /** Foto del canal */
+    val channelAvatar: String? = null,
+    /** Canción: álbum y reproducciones, tal como los da YouTube Music ("9638 M reproducciones") */
+    val album: String? = null,
+    val plays: String? = null,
+    /** Página del canal de YouTube que lo subió (para abrirlo al tocar su foto) */
+    val channelUrl: String? = null,
 )
 
 /**
@@ -112,14 +139,21 @@ fun MediaInfo.toSearchResult() = SearchResult(
     thumbnail = thumbnail,
     platform = platform,
     isShort = "/shorts/" in url || (stream?.aspect ?: 1f) < 0.9f,
+    channelUrl = channelUrl,
 )
 
 /** Una foto de un post. [index] es su posición en el carrusel (desde 0). */
+/**
+ * Un elemento de un post: una foto, o un video si es un carrusel con videos.
+ * [index] es su posición en el post (desde 0); [url] es la foto, o la miniatura si es video.
+ */
 data class ImageItem(
     val index: Int,
     val url: String,
     val width: Int,
     val height: Int,
+    val isVideo: Boolean = false,
+    val durationSec: Long = 0,
 )
 
 /** Contenido de una playlist de YouTube. */

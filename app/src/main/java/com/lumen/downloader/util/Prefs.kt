@@ -19,6 +19,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("save_mobile_data", true)
         set(v) = sp.edit().putBoolean("save_mobile_data", v).apply()
 
+    /** Preparar Aprender inglés al descargar (lo último elegido en la hoja de descarga). */
+    var learnOnDownload: Boolean
+        get() = sp.getBoolean("learn_on_download", true)
+        set(v) = sp.edit().putBoolean("learn_on_download", v).apply()
+
+    /** Clave de DeepL del usuario para traducir mejor en Aprender inglés (vacía = traductor del teléfono). */
+    var deeplKey: String
+        get() = sp.getString("deepl_key", "").orEmpty()
+        set(v) = sp.edit().putString("deepl_key", v.trim()).apply()
+
     /** Idioma de subtítulos elegido la última vez en la vista previa ("es", "en"…); null = sin subtítulos. */
     var subtitleLanguage: String?
         get() = sp.getString("subtitle_language", null)

@@ -14,13 +14,17 @@ import com.lumen.downloader.MainActivity
 import com.lumen.downloader.engine.AudioFormat
 import com.lumen.downloader.engine.DownloadChoice
 import com.lumen.downloader.engine.Engine
+import com.lumen.downloader.engine.ImageItem
 import com.lumen.downloader.engine.MediaInfo
 import com.lumen.downloader.engine.SearchResult
+import com.lumen.downloader.learn.Lessons
+import com.lumen.downloader.learn.Transcripts
 import com.lumen.downloader.library.Library
 import com.lumen.downloader.library.toMediaEntry
 import com.lumen.downloader.util.Prefs
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.YoutubeDLException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -87,19 +91,27 @@ object Downloads {
 
     // ---------------------------------------------------------------- API pública
 
-    fun enqueue(info: MediaInfo, choice: DownloadChoice): String {
+    /** @param learn preparar Aprender inglés al terminar (lo eligió el usuario en la hoja de descarga) */
+    fun enqueue(info: MediaInfo, choice: DownloadChoice, learn: Boolean = false): String {
         val id = UUID.randomUUID().toString().take(12)
+        analyzed[id] = info
         val item = when (choice) {
             is DownloadChoice.Video -> DownloadItem(
                 id = id, url = info.url, title = info.title, thumbnail = info.thumbnail,
                 platform = info.platform, isAudio = false, qualityLabel = choice.option.label,
                 height = choice.option.height, audioFormat = null, status = DlStatus.QUEUED,
                 sizeBytes = choice.option.approxBytes,
+                playlistIndex = info.videoIndex,
+                learn = learn,
+                audioLanguage = info.audioLanguage,
             )
             is DownloadChoice.Audio -> DownloadItem(
                 id = id, url = info.url, title = info.title, thumbnail = info.thumbnail,
                 platform = info.platform, isAudio = true, qualityLabel = choice.format.label,
                 height = null, audioFormat = choice.format.name, status = DlStatus.QUEUED,
+                playlistIndex = info.videoIndex,
+                learn = learn,
+                audioLanguage = info.audioLanguage,
             )
         }
         _items.update { listOf(item) + it }
@@ -108,8 +120,26 @@ object Downloads {
         return id
     }
 
+    /** Videos elegidos de un carrusel de Instagram, cada uno en su mejor calidad. */
+    fun enqueueCarouselVideos(info: MediaInfo, videos: List<ImageItem>): Int {
+        val created = videos.filter { it.isVideo }.map { v ->
+            DownloadItem(
+                id = UUID.randomUUID().toString().take(12),
+                url = info.url, title = "${info.title} (${v.index + 1})", thumbnail = v.url, platform = info.platform,
+                isAudio = false, qualityLabel = "Mejor calidad", height = null, audioFormat = null,
+                status = DlStatus.QUEUED, playlistIndex = v.index + 1,
+            )
+        }
+        if (created.isEmpty()) return 0
+        _items.update { created + it }
+        persist()
+        created.forEach { start(it.id) }
+        return created.size
+    }
+
     /** Varias descargas de una vez, por ejemplo una playlist. Devuelve cuántas se añadieron. */
-    fun enqueueAll(entries: List<SearchResult>, choice: DownloadChoice): Int {
+    /** @param learn por defecto, lo elegido en Ajustes (estas descargas no pasan por la hoja) */
+    fun enqueueAll(entries: List<SearchResult>, choice: DownloadChoice, learn: Boolean = Prefs(app).learnOnDownload): Int {
         val created = entries.map { r ->
             DownloadItem(
                 id = UUID.randomUUID().toString().take(12),
@@ -122,6 +152,7 @@ object Downloads {
                 height = (choice as? DownloadChoice.Video)?.option?.height,
                 audioFormat = (choice as? DownloadChoice.Audio)?.format?.name,
                 status = DlStatus.QUEUED,
+                learn = learn,
             )
         }
         if (created.isEmpty()) return 0
@@ -189,44 +220,72 @@ object Downloads {
         }
     }
 
+    private fun buildRequest(item: DownloadItem, dir: File, embedCover: Boolean) = Engine.newRequest(item.url).apply {
+        if (item.playlistIndex != null) {
+            // Un elemento concreto de un carrusel (Instagram): solo ese, no el post entero
+            addOption("--playlist-items", item.playlistIndex.toString())
+        } else {
+            addOption("--no-playlist")
+        }
+        addOption("--no-mtime")
+        addOption("--no-warnings")
+        addOption("-o", "${dir.absolutePath}/%(title).80B.%(ext)s")
+
+        if (item.isAudio) {
+            val fmt = runCatching { AudioFormat.valueOf(item.audioFormat ?: "") }
+                .getOrDefault(AudioFormat.MP3_192)
+            // Si la pista "original" es un señuelo casi mudo, se baja la que tiene la canción completa
+            val lang = item.audioLanguage?.let { "[language=$it]" }.orEmpty()
+            addOption(
+                "-f",
+                when {
+                    lang.isEmpty() -> if (fmt == AudioFormat.M4A) "ba[ext=m4a]/ba/b" else "ba/b"
+                    fmt == AudioFormat.M4A -> "ba[ext=m4a]$lang/ba$lang/ba[ext=m4a]/ba/b"
+                    else -> "ba$lang/ba/b"
+                },
+            )
+            addOption("-x")
+            addOption("--audio-format", fmt.ext)
+            fmt.kbps?.let { addOption("--audio-quality", "${it}K") }
+            addOption("--embed-metadata")
+            if (embedCover) {
+                // Portada dentro del archivo: se ve en cualquier app de música. Se recorta cuadrada
+                // desde el centro (las miniaturas de YouTube son 16:9 con la carátula en medio).
+                addOption("--embed-thumbnail")
+                addOption("--convert-thumbnails", "jpg")
+                addOption(
+                    "--ppa",
+                    "ThumbnailsConvertor+FFmpeg_o:-c:v mjpeg -qmin 1 -qscale:v 2 " +
+                        "-vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\"",
+                )
+            }
+        } else {
+            val lang = item.audioLanguage?.let { "[language=$it]" }.orEmpty()
+            addOption("-f", if (lang.isEmpty()) "bv*+ba/b" else "bv*+ba$lang/bv*+ba/b")
+            // Mejor calidad hasta la altura elegida, prefiriendo MP4/M4A (se reproduce en todo)
+            addOption("-S", item.height?.let { "res:$it,ext:mp4:m4a" } ?: "ext:mp4:m4a")
+            addOption("--merge-output-format", "mp4")
+        }
+    }
+
     private suspend fun performDownload(id: String) {
         val item = find(id) ?: return
         val dir = tempDir(id).apply { mkdirs() }
         set(id) { it.copy(status = DlStatus.DOWNLOADING, stage = null) }
 
-        val request = Engine.newRequest(item.url).apply {
-            addOption("--no-playlist")
-            addOption("--no-mtime")
-            addOption("--no-warnings")
-            addOption("-o", "${dir.absolutePath}/%(title).80B.%(ext)s")
-
-            if (item.isAudio) {
-                val fmt = runCatching { AudioFormat.valueOf(item.audioFormat ?: "") }
-                    .getOrDefault(AudioFormat.MP3_192)
-                addOption("-f", if (fmt == AudioFormat.M4A) "ba[ext=m4a]/ba/b" else "ba/b")
-                addOption("-x")
-                addOption("--audio-format", fmt.ext)
-                fmt.kbps?.let { addOption("--audio-quality", "${it}K") }
-                addOption("--embed-metadata")
-            } else {
-                addOption("-f", "bv*+ba/b")
-                // Mejor calidad hasta la altura elegida, prefiriendo MP4/M4A (se reproduce en todo)
-                addOption("-S", item.height?.let { "res:$it,ext:mp4:m4a" } ?: "ext:mp4:m4a")
-                addOption("--merge-output-format", "mp4")
-            }
-        }
-
         var part = 0
         // yt-dlp informa muchas veces por segundo: se publica como mucho cada 250 ms (menos trabajo de pantalla)
         var lastProgressAt = 0L
         try {
-            YoutubeDL.getInstance().execute(request, id) { progress, eta, line ->
+            val callback: (Float, Long, String) -> Unit = { progress, eta, line ->
                 when {
                     line.startsWith("[download] Destination") -> part++
                     line.startsWith("[Merger]") ->
                         set(id) { it.copy(status = DlStatus.PROCESSING, stage = "Uniendo audio y video…", speed = null) }
                     line.startsWith("[ExtractAudio]") ->
                         set(id) { it.copy(status = DlStatus.PROCESSING, stage = "Convirtiendo audio…", speed = null) }
+                    line.startsWith("[EmbedThumbnail]") ->
+                        set(id) { it.copy(status = DlStatus.PROCESSING, stage = "Añadiendo la portada…", speed = null) }
                 }
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (progress >= 0 && line.startsWith("[download]") && "%" in line &&
@@ -248,6 +307,18 @@ object Downloads {
                         )
                     }
                 }
+            }
+
+            try {
+                YoutubeDL.getInstance().execute(buildRequest(item, dir, embedCover = item.isAudio), id, callback)
+            } catch (e: YoutubeDLException) {
+                // Si solo falló poner la portada, el audio se baja igual sin ella (mejor que no tenerlo)
+                val raw = e.message.orEmpty()
+                if (!item.isAudio || pauseRequested.contains(id) || ("thumbnail" !in raw.lowercase() && "EmbedThumbnail" !in raw)) throw e
+                Log.w(TAG, "cover embedding failed for $id, retrying without cover", e)
+                dir.listFiles()?.forEach { it.deleteRecursively() }
+                part = 0
+                YoutubeDL.getInstance().execute(buildRequest(item, dir, embedCover = false), id, callback)
             }
 
             val output = dir.listFiles()
@@ -273,6 +344,7 @@ object Downloads {
                     .onFailure { Log.w(TAG, "could not add to library", it) }
             }
             notifyDone(find(id))
+            if (item.learn && item.platform == com.lumen.downloader.util.Platform.YOUTUBE) prepareLesson(id, item)
         } catch (e: Exception) {
             if (pauseRequested.remove(id)) {
                 // Pausa o eliminación pedida por el usuario: no es un error
@@ -287,6 +359,64 @@ object Downloads {
             }
         } finally {
             currentCoroutineContext()[Job]?.let { jobs.remove(id, it) }
+        }
+    }
+
+    // ---------------------------------------------------------------- Aprender inglés sin internet
+
+    /** Lo que ya se analizó al elegir la calidad: evita volver a pedírselo a yt-dlp. */
+    private val analyzed = java.util.concurrent.ConcurrentHashMap<String, MediaInfo>()
+
+    /** Lecciones de a una: una playlist de 50 canciones no lanza 50 análisis a la vez. */
+    private val lessonLimit = kotlinx.coroutines.sync.Semaphore(1)
+
+    /**
+     * Para algo descargado antes de que existiera esta función: arma su lección ahora (con internet).
+     * Devuelve un mensaje para el usuario.
+     */
+    suspend fun prepareLessonNow(mediaId: String): String {
+        val item = find(mediaId) ?: return "No se encontró el enlace original de este archivo."
+        if (item.platform != com.lumen.downloader.util.Platform.YOUTUBE) return "Solo funciona con videos de YouTube."
+        return try {
+            val info = Engine.fetchInfo(item.url)
+            if (!Transcripts.canLearn(info)) return "Este video no tiene subtítulos en inglés."
+            val lesson = Lessons.build(app, info)
+            Lessons.save(app, mediaId, lesson)
+            "Lección lista: ábrelo y toca el birrete 🎓 para aprender inglés"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e.message ?: "No se pudo preparar la lección"
+        }
+    }
+
+    /**
+     * Guarda la transcripción en inglés (o la letra, si es una canción) y su traducción junto al
+     * archivo descargado, para usar Aprender inglés sin internet. Si no hay, no hace nada.
+     */
+    private fun prepareLesson(id: String, item: DownloadItem) {
+        val known = analyzed.remove(id)
+        scope.launch {
+            lessonLimit.withPermit {
+                try {
+                    var info = known ?: Engine.fetchInfo(item.url)
+                    if (!Transcripts.canLearn(info)) return@withPermit
+                    val lesson = try {
+                        Lessons.build(app, info)
+                    } catch (e: Lessons.NoTranscriptException) {
+                        // Los enlaces de subtítulos caducan: con un análisis nuevo se intenta otra vez
+                        if (known == null) throw e
+                        info = Engine.fetchInfo(item.url)
+                        Lessons.build(app, info)
+                    }
+                    Lessons.save(app, id, lesson)
+                    Log.i(TAG, "lesson saved for $id (${lesson.lines.size} lines)")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.i(TAG, "no lesson for $id: ${e.message}")
+                }
+            }
         }
     }
 

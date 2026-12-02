@@ -1,5 +1,13 @@
 package com.lumen.downloader.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.lumen.downloader.engine.YoutubeWeb
+import kotlinx.coroutines.delay
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -138,6 +146,20 @@ fun SearchScreen(vm: MainViewModel) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
+    var focused by remember { mutableStateOf(false) }
+    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    // Sugerencias mientras escribes, como en YouTube (TikTok busca cuentas: ahí no aplican)
+    val suggesting = focused && query.isNotBlank() && mode != SearchMode.TIKTOK && !query.trim().startsWith("http")
+    LaunchedEffect(query, suggesting) {
+        if (!suggesting) {
+            suggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(150) // espera a que dejes de teclear un instante
+        suggestions = YoutubeWeb.suggestions(query)
+    }
+    // Atrás con las sugerencias abiertas: las cierra y vuelve a lo que había
+    BackHandler(enabled = suggesting) { focusManager.clearFocus() }
 
     fun submit(q: String = query) {
         query = q
@@ -178,7 +200,7 @@ fun SearchScreen(vm: MainViewModel) {
                     cursorBrush = SolidColor(Lumen.Violet),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) submit() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused },
                 )
             }
             if (query.isNotEmpty()) {
@@ -225,6 +247,12 @@ fun SearchScreen(vm: MainViewModel) {
         if (spotify != null || pending != null) SpotifyBanner(spotify, pending)
 
         when {
+            suggesting -> SuggestionList(
+                query = query,
+                recents = recents.filter { it.contains(query.trim(), ignoreCase = true) && !it.startsWith("@") }.take(3),
+                suggestions = suggestions,
+                onPick = { submit(it) },
+            )
             s == null || s is SearchState.Idle -> IdleContent(
                 mode = mode,
                 recents = recents.filter { (mode == SearchMode.TIKTOK) == it.startsWith("@") },
@@ -269,6 +297,7 @@ fun SearchScreen(vm: MainViewModel) {
                         r, Modifier.animateItem(),
                         onPreview = { if (r.isShort) vm.openFeed(listOf(r), 0, "Short") else vm.openPreview(r) },
                         onDownload = { vm.downloadOptions(r) },
+                        onChannel = r.channelUrl?.let { url -> { vm.openVideoChannel(url, r.channel, r.channelAvatar) } },
                     )
                 }
             }
@@ -429,10 +458,57 @@ private fun InfoCard(text: String) {
     }
 }
 
+// ---------------------------------------------------------------- Sugerencias
+
+/** Tus búsquedas que coinciden (con reloj) y las sugerencias de YouTube, con lo escrito resaltado. */
+@Composable
+private fun SuggestionList(query: String, recents: List<String>, suggestions: List<String>, onPick: (String) -> Unit) {
+    val typed = query.trim()
+    val rows = recents.map { it to true } +
+        suggestions.filterNot { sug -> recents.any { it.equals(sug, ignoreCase = true) } }.map { it to false }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        items(rows, key = { it.first.lowercase() + it.second }, contentType = { "suggestion" }) { (text, recent) ->
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Buscar") { onPick(text) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (recent) Icons.Rounded.History else Icons.Rounded.Search, null,
+                    tint = Lumen.TextLow, modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(18.dp))
+                Text(
+                    highlightTyped(text, typed), Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Lo que ya escribiste, en color: se ve de un vistazo qué completa cada sugerencia. */
+private fun highlightTyped(text: String, typed: String): AnnotatedString = buildAnnotatedString {
+    val at = text.indexOf(typed, ignoreCase = true)
+    if (typed.isEmpty() || at < 0) {
+        withStyle(SpanStyle(color = Lumen.TextHigh)) { append(text) }
+        return@buildAnnotatedString
+    }
+    withStyle(SpanStyle(color = Lumen.TextHigh)) { append(text.substring(0, at)) }
+    withStyle(SpanStyle(color = Lumen.Amber)) { append(text.substring(at, at + typed.length)) }
+    withStyle(SpanStyle(color = Lumen.TextHigh)) { append(text.substring(at + typed.length)) }
+}
+
 // ---------------------------------------------------------------- Resultados
 
 @Composable
-private fun VideoCard(r: SearchResult, modifier: Modifier, onPreview: () -> Unit, onDownload: () -> Unit) {
+private fun VideoCard(
+    r: SearchResult,
+    modifier: Modifier,
+    onPreview: () -> Unit,
+    onDownload: () -> Unit,
+    onChannel: (() -> Unit)?,
+) {
     Column(modifier.clip(RoundedCornerShape(18.dp)).clickable(onClickLabel = "Ver antes de descargar", onClick = onPreview)) {
         Thumb(r.thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 9f), corner = 18.dp) {
             PlatformMark(r.platform, Modifier.align(Alignment.TopStart).padding(10.dp))
@@ -446,11 +522,19 @@ private fun VideoCard(r: SearchResult, modifier: Modifier, onPreview: () -> Unit
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Top) {
+            if (r.channel != null) {
+                ChannelAvatar(
+                    r.channelAvatar, r.channel, 36.dp,
+                    onClick = onChannel, onClickLabel = "Ver el canal ${r.channel}",
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    listOfNotNull(r.channel, Fmt.views(r.views).ifBlank { null }).joinToString(" · "),
+                    listOfNotNull(r.channel, Fmt.views(r.views).ifBlank { null }, Fmt.ago(r.publishedAt).ifBlank { null })
+                        .joinToString(" · "),
                     color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -615,9 +699,16 @@ internal fun ChannelRow(r: SearchResult, modifier: Modifier, onOpen: () -> Unit)
 
 /** Foto del canal, o su inicial si no tiene. */
 @Composable
-internal fun ChannelAvatar(url: String?, name: String, size: androidx.compose.ui.unit.Dp) {
+internal fun ChannelAvatar(
+    url: String?,
+    name: String,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(Lumen.Violet.copy(alpha = 0.3f)),
+        Modifier.size(size).clip(CircleShape).background(Lumen.Violet.copy(alpha = 0.3f))
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -651,9 +742,14 @@ private fun SongRow(r: SearchResult, modifier: Modifier, onPlay: () -> Unit, onM
                 PlatformMark(r.platform, size = 14.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    listOfNotNull("Canción", Fmt.duration(r.durationSec).ifBlank { null }).joinToString(" · "),
+                    listOfNotNull(r.channel ?: "Canción", r.album, Fmt.duration(r.durationSec).ifBlank { null })
+                        .joinToString(" · "),
                     color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            r.plays?.let {
+                Text(it, color = Lumen.TextLow, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
         }
         IconButton(onClick = onMp3) {
