@@ -35,6 +35,11 @@ import com.lumen.downloader.util.youtubePlaylist
 import com.lumen.downloader.util.Platform
 import com.lumen.downloader.util.Prefs
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import com.lumen.downloader.engine.ChannelWeb
+import com.lumen.downloader.insights.ChannelAnalysis
+import com.lumen.downloader.insights.ChannelInsights
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,6 +89,18 @@ data class AccountFeedView(val feed: AccountFeed, val state: ChannelTabState)
 
 /** Videos por página al recorrer un canal. */
 const val CHANNEL_PAGE_SIZE = 30
+
+/** Videos largos y Shorts que se leen para analizar un canal (los más recientes). */
+private const val INSIGHTS_SAMPLE = 60
+/** Videos largos cuya página se revisa para ver si llevan anuncios. */
+private const val INSIGHTS_AD_CHECKS = 3
+
+/** Análisis del canal abierto. */
+sealed interface InsightsState {
+    data class Loading(val step: String) : InsightsState
+    data class Ready(val data: ChannelAnalysis) : InsightsState
+    data class Failed(val message: String) : InsightsState
+}
 
 sealed interface SearchState {
     data object Idle : SearchState
@@ -500,6 +517,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openChannel(source: SearchResult) {
         channelJobs.values.forEach { it.cancel() }
         channelJobs.clear()
+        closeInsights()
         // Los canales "- Topic" (música) no tienen videos propios: empiezan en Álbumes
         val first = if (source.title.endsWith(" - Topic")) ChannelTab.RELEASES else ChannelTab.HOME
         _channel.value = ChannelView(source, info = null, tab = first, tabs = emptyMap())
@@ -591,6 +609,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openVideoChannel(channelUrl: String, name: String?, avatar: String?) {
         closePreview()
         closePlaylist()
+        // Tocar el canal desde un video del análisis lleva al canal, no al análisis
+        closeInsights()
         if (_channel.value?.source?.url == channelUrl) return
         openChannel(
             SearchResult(
@@ -603,7 +623,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun closeChannel() {
         channelJobs.values.forEach { it.cancel() }
         channelJobs.clear()
+        closeInsights()
         _channel.value = null
+    }
+
+    // ------------------------------------------------------------ Análisis del canal
+
+    private val _insights = MutableStateFlow<InsightsState?>(null)
+    val insights = _insights.asStateFlow()
+    private var insightsJob: Job? = null
+    /** Análisis ya hechos en esta sesión, por canal: volver a abrirlos es inmediato */
+    private val insightsCache = mutableMapOf<String, ChannelAnalysis>()
+
+    /** Analiza el canal abierto: datos de "Acerca de", sus últimos videos y si llevan anuncios. */
+    fun openInsights() {
+        val url = _channel.value?.source?.url ?: return
+        insightsCache[url]?.let { _insights.value = InsightsState.Ready(it); return }
+        insightsJob?.cancel()
+        _insights.value = InsightsState.Loading("Leyendo el canal…")
+        insightsJob = viewModelScope.launch {
+            suspend fun page(tab: ChannelTab, dates: Boolean): Result<List<SearchResult>> = try {
+                Result.success(Engine.channelPage(url, tab, start = 1, count = INSIGHTS_SAMPLE, withDates = dates).items)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("LumenInsights", "page failed for $url $tab", e)
+                Result.failure(e)
+            }
+            val about = async { ChannelWeb.about(url) }
+            val videosResult = async { page(ChannelTab.VIDEOS, dates = true) }
+            val shortsResult = async { page(ChannelTab.SHORTS, dates = false) }
+            // yt-dlp no da las vistas de los Shorts: salen de la pestaña Shorts de YouTube
+            val shortsViews = async { ChannelWeb.shortsViews(url) }
+            val videos = videosResult.await()
+            val shorts = shortsResult.await()
+            if (videos.isFailure && shorts.isFailure) {
+                about.cancel()
+                shortsViews.cancel()
+                val raw = videos.exceptionOrNull()?.message.orEmpty()
+                _insights.value = InsightsState.Failed(
+                    if (raw.startsWith("Este canal no tiene")) "Este canal no tiene videos ni Shorts para analizar."
+                    else raw.ifBlank { "No se pudo analizar el canal." }
+                )
+                return@launch
+            }
+            val longVideos = videos.getOrNull().orEmpty()
+            val viewsById = shortsViews.await()
+            val shortVideos = shorts.getOrNull().orEmpty().map { s -> if (s.views != null) s else s.copy(views = viewsById[s.id]) }
+
+            _insights.value = InsightsState.Loading("Revisando anuncios…")
+            val now = System.currentTimeMillis() / 1000
+            // Los destacados (sus etiquetas son las que más enseñan); si no hay, los más vistos
+            // con más de 2 días (a un video recién subido a veces aún no le ponen anuncios)
+            val toCheck = ChannelInsights.outliers(longVideos).map { it.video }.take(INSIGHTS_AD_CHECKS)
+                .ifEmpty {
+                    longVideos.filter { it.views != null && (it.publishedAt ?: 0) < now - 2 * 86_400 }
+                        .sortedByDescending { it.views }.take(INSIGHTS_AD_CHECKS)
+                }
+            val signals = toCheck.map { v -> async { ChannelWeb.videoSignals(v.id) } }.awaitAll().filterNotNull()
+
+            val analysis = ChannelAnalysis.build(about.await(), longVideos, shortVideos, signals, now, adsAttempted = toCheck.size)
+            // Si algo falló (sin conexión un momento), no se guarda: al volver a abrirlo se reintenta
+            val complete = analysis.about != null && signals.size == toCheck.size && videos.isSuccess && shorts.isSuccess
+            if (complete) insightsCache[url] = analysis
+            _insights.value = InsightsState.Ready(analysis)
+        }
+    }
+
+    fun closeInsights() {
+        insightsJob?.cancel()
+        insightsJob = null
+        _insights.value = null
     }
 
     // ------------------------------------------------------------ Cuenta de YouTube

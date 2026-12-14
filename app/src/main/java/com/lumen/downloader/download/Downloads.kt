@@ -53,6 +53,9 @@ object Downloads {
     const val CHANNEL_PROGRESS = "downloads"
     const val CHANNEL_DONE = "downloads_done"
 
+    /** Pedazos que se bajan a la vez de cada archivo. */
+    private const val PARALLEL_PIECES = 4
+
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _items = MutableStateFlow<List<DownloadItem>>(emptyList())
@@ -220,7 +223,12 @@ object Downloads {
         }
     }
 
-    private fun buildRequest(item: DownloadItem, dir: File, embedCover: Boolean) = Engine.newRequest(item.url).apply {
+    private fun buildRequest(item: DownloadItem, dir: File, embedCover: Boolean, info: File?) = Engine.newRequest(item.url).apply {
+        // Ya analizado al elegir la calidad: yt-dlp no lo vuelve a pedir a YouTube y empieza al instante
+        if (info != null) addOption("--load-info-json", info.absolutePath)
+        // Varios pedazos a la vez: más rápido, sobre todo con datos móviles y en sitios que
+        // entregan el video en muchos fragmentos pequeños (Facebook, Instagram, X…)
+        addOption("--concurrent-fragments", PARALLEL_PIECES.toString())
         if (item.playlistIndex != null) {
             // Un elemento concreto de un carrusel (Instagram): solo ese, no el post entero
             addOption("--playlist-items", item.playlistIndex.toString())
@@ -309,16 +317,32 @@ object Downloads {
                 }
             }
 
-            try {
-                YoutubeDL.getInstance().execute(buildRequest(item, dir, embedCover = item.isAudio), id, callback)
-            } catch (e: YoutubeDLException) {
-                // Si solo falló poner la portada, el audio se baja igual sin ella (mejor que no tenerlo)
-                val raw = e.message.orEmpty()
-                if (!item.isAudio || pauseRequested.contains(id) || ("thumbnail" !in raw.lowercase() && "EmbedThumbnail" !in raw)) throw e
-                Log.w(TAG, "cover embedding failed for $id, retrying without cover", e)
-                dir.listFiles()?.forEach { it.deleteRecursively() }
-                part = 0
-                YoutubeDL.getInstance().execute(buildRequest(item, dir, embedCover = false), id, callback)
+            var info = if (item.playlistIndex == null) Engine.savedInfo(item.url) else null
+            var embedCover = item.isAudio
+            while (true) {
+                try {
+                    YoutubeDL.getInstance().execute(buildRequest(item, dir, embedCover, info), id, callback)
+                    break
+                } catch (e: YoutubeDLException) {
+                    if (pauseRequested.contains(id)) throw e
+                    val raw = e.message.orEmpty()
+                    when {
+                        // Los enlaces del análisis guardado pudieron caducar: se analiza de nuevo
+                        info != null -> {
+                            Log.w(TAG, "saved analysis failed for $id, analyzing again", e)
+                            Engine.forgetInfo(item.url)
+                            info = null
+                        }
+                        // Si solo falló poner la portada, el audio se baja igual sin ella (mejor que no tenerlo)
+                        embedCover && ("thumbnail" in raw.lowercase() || "EmbedThumbnail" in raw) -> {
+                            Log.w(TAG, "cover embedding failed for $id, retrying without cover", e)
+                            embedCover = false
+                        }
+                        else -> throw e
+                    }
+                    dir.listFiles()?.forEach { it.deleteRecursively() }
+                    part = 0
+                }
             }
 
             val output = dir.listFiles()

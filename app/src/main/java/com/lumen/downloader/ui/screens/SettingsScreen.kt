@@ -197,7 +197,7 @@ fun SettingsScreen(vm: MainViewModel) {
         LumenCard(Modifier.fillMaxWidth()) {
             Column {
                 Header(Icons.Rounded.Info, "Acerca de")
-                Text("Lumen 0.22.0 · uso personal · motor yt-dlp + FFmpeg", color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
+                Text("Lumen 0.23.1 · uso personal · motor yt-dlp + FFmpeg", color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall)
             }
         }
         Spacer(Modifier.height(20.dp))

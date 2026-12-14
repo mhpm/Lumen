@@ -59,6 +59,7 @@ import com.lumen.downloader.ui.player.PlayerScreen
 import com.lumen.downloader.ui.preview.PreviewScreen
 import com.lumen.downloader.ui.preview.ShortsFeedScreen
 import com.lumen.downloader.ui.preview.YoutubeChannelScreen
+import com.lumen.downloader.ui.preview.ChannelInsightsScreen
 import com.lumen.downloader.ui.preview.YoutubePlaylistScreen
 import com.lumen.downloader.ui.screens.DownloadsScreen
 import com.lumen.downloader.ui.screens.HomeScreen
@@ -104,6 +105,7 @@ fun LumenRoot(vm: MainViewModel, openDownloadsSignal: Int) {
     // Algo cubre toda la pantalla (reproductor o vista previa)
     val playlist by vm.playlist.collectAsStateWithLifecycle()
     val channel by vm.channel.collectAsStateWithLifecycle()
+    val insights by vm.insights.collectAsStateWithLifecycle()
     val accountFeed by vm.accountFeed.collectAsStateWithLifecycle()
     val loginOpen by vm.loginOpen.collectAsStateWithLifecycle()
     val overlayVisible = playerVisible || preview != null || playlist != null || channel != null || accountFeed != null || loginOpen
@@ -224,6 +226,11 @@ fun LumenRoot(vm: MainViewModel, openDownloadsSignal: Int) {
 
         // Canal de YouTube (sus playlists y vistas previas se abren encima)
         channel?.let { YoutubeChannelScreen(vm, it) }
+
+        // Análisis del canal abierto (sus videos se abren encima)
+        channel?.let { ch ->
+            insights?.let { ChannelInsightsScreen(vm, it, ch.info?.name?.ifBlank { null } ?: ch.source.title) }
+        }
 
         // Playlist de YouTube abierta desde el buscador (la vista previa se abre encima)
         playlist?.let { YoutubePlaylistScreen(vm, it) }

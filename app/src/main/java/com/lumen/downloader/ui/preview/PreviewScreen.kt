@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.ui.semantics.Role
 import com.lumen.downloader.ui.screens.ChannelAvatar
@@ -305,8 +306,15 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
             return@Surface
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Los videos verticales no ocupan más del 62 % de la pantalla, para ver los botones
-            val videoHeight = (maxWidth / (aspect ?: (16f / 9f))).coerceAtMost(maxHeight * 0.62f)
+            // Los videos verticales no ocupan más del 62 % de la pantalla, para ver los botones.
+            // Al aprender, los cuadrados o verticales se encogen al alto de uno horizontal (con
+            // bordes negros): así queda espacio para las frases, que es lo importante ahí.
+            val natural = (maxWidth / (aspect ?: (16f / 9f))).coerceAtMost(maxHeight * 0.62f)
+            val learningNow = learning && info != null && Transcripts.canLearn(info)
+            val videoHeight by animateDpAsState(
+                if (learningNow) natural.coerceAtMost(maxWidth * 9f / 16f) else natural,
+                label = "videoHeight",
+            )
             Column(Modifier.fillMaxSize().background(Lumen.Bg)) {
                 Row(
                     Modifier.fillMaxWidth().background(Color.Black).statusBarsPadding().padding(horizontal = 4.dp),

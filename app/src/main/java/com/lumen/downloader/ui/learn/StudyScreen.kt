@@ -65,7 +65,7 @@ fun StudyScreen(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val ratio = state.aspectRatio ?: (16f / 9f)
                 // Video horizontal a todo el ancho; uno vertical, como mucho un tercio de la pantalla
-                val height = (maxWidth / ratio).coerceAtMost(260.dp)
+                val height = (maxWidth / ratio).coerceAtMost(minOf(260.dp, maxWidth * 9f / 16f)) // cuadrados o verticales: alto de uno horizontal
                 VideoSurface(player, ratio, Modifier.fillMaxWidth().height(height))
             }
         } else {

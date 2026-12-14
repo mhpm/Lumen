@@ -116,13 +116,53 @@ object Engine {
             if (Platform.fromUrl(url) == Platform.INSTAGRAM) addOption("--ignore-no-formats-error")
             addOption("--no-warnings")
         }
-        val json = try {
-            JSONObject(ydl.execute(req).out)
+        val out = try {
+            ydl.execute(req).out
         } catch (e: Exception) {
             throw IllegalStateException(friendlyError(url, e))
         }
+        val json = JSONObject(out)
         Log.d(TAG, "análisis de $url: ${SystemClock.elapsedRealtime() - startedAt} ms")
+        // Se guarda para que "Descargar" no tenga que volver a analizar (ahorra varios segundos)
+        if (Platform.fromUrl(url) == Platform.YOUTUBE && !json.has("entries")) {
+            runCatching { saveInfo(url, out) }.onFailure { Log.w(TAG, "could not keep analysis", it) }
+        }
         parseInfo(url, json)
+    }
+
+    // ---------------------------------------------------------------- Análisis guardado
+
+    /**
+     * Los enlaces de descarga de YouTube duran unas 6 horas: el análisis se reutiliza solo durante
+     * la mitad, con margen. Si aun así ya no sirve, la descarga lo vuelve a pedir (ver Downloads).
+     */
+    private const val INFO_MAX_AGE_MS = 3 * 3600 * 1000L
+
+    private fun infoDir() = File(appContext.cacheDir, "info")
+
+    private fun infoFile(url: String): File {
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(infoDir(), "$hash.json")
+    }
+
+    private fun saveInfo(url: String, json: String) {
+        val dir = infoDir().apply { mkdirs() }
+        // Limpieza de paso: lo viejo ya no sirve
+        val oldest = System.currentTimeMillis() - INFO_MAX_AGE_MS
+        dir.listFiles()?.filter { it.lastModified() < oldest }?.forEach { it.delete() }
+        val target = infoFile(url)
+        val tmp = File(dir, target.name + ".tmp")
+        tmp.writeText(json)
+        tmp.renameTo(target)
+    }
+
+    /** El análisis reciente de [url] para pasárselo a yt-dlp con --load-info-json; null si no hay. */
+    fun savedInfo(url: String): File? =
+        infoFile(url).takeIf { it.length() > 0 && System.currentTimeMillis() - it.lastModified() < INFO_MAX_AGE_MS }
+
+    fun forgetInfo(url: String) {
+        infoFile(url).delete()
     }
 
     private fun parseInfo(url: String, root: JSONObject): MediaInfo {
@@ -612,11 +652,18 @@ object Engine {
      * Una página del contenido de un canal. yt-dlp lee YouTube por tramos y se detiene al llegar
      * a [start] + [count]: nunca se descargan los miles de videos de un canal grande de una vez.
      */
-    suspend fun channelPage(channelUrl: String, tab: ChannelTab, start: Int, count: Int): ChannelPage {
+    suspend fun channelPage(
+        channelUrl: String,
+        tab: ChannelTab,
+        start: Int,
+        count: Int,
+        /** Fecha aproximada de cada video ("hace 3 semanas"): la usa el análisis del canal */
+        withDates: Boolean = false,
+    ): ChannelPage {
         require(tab != ChannelTab.HOME) { "Inicio se arma con las otras pestañas" }
         val url = channelUrl.substringBefore('?').trimEnd('/') + "/" + tab.path
         val root = try {
-            flatRoot(url, playlistEnd = null, playlistItems = "$start:${start + count - 1}")
+            flatRoot(url, playlistEnd = null, playlistItems = "$start:${start + count - 1}", approximateDate = withDates)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -743,10 +790,12 @@ object Engine {
         playlistItems: String? = null,
         /** Sesión de YouTube: solo para las secciones de la cuenta */
         cookies: File? = null,
+        approximateDate: Boolean = false,
     ): JSONObject = withContext(Dispatchers.IO) {
         awaitReady()
         val req = newRequest(target).apply {
             cookies?.let { addOption("--cookies", it.absolutePath) }
+            if (approximateDate) addOption("--extractor-args", "youtubetab:approximate_date")
             addOption("--flat-playlist")
             addOption("--dump-single-json")
             addOption("--no-warnings")

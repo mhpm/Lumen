@@ -21,6 +21,7 @@ sqlite = "2.7.1"
 webkit = "1.18.0"
 mlkitTranslate = "17.0.3"
 junit = "4.13.2"
+orgJson = "20240303"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -62,6 +63,8 @@ mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitT
 
 # Pruebas unitarias (lógica pura, en la PC)
 junit = { module = "junit:junit", version.ref = "junit" }
+# En el teléfono org.json viene con Android; en la PC hace falta la real
+org-json = { module = "org.json:json", version.ref = "orgJson" }
 
 [plugins]
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
