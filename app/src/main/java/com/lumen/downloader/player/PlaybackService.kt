@@ -7,6 +7,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -38,6 +39,12 @@ class PlaybackService : MediaSessionService() {
             // NETWORK: mantiene el wifi activo con la pantalla apagada (videos de internet)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setMediaSourceFactory(StreamMediaSourceFactory(this))
+            // Empieza a reproducir con 1 s en el búfer (por defecto 2.5 s): arranca antes
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
+                    .build()
+            )
             .setSeekBackIncrementMs(SEEK_STEP_MS)
             .setSeekForwardIncrementMs(SEEK_STEP_MS)
             .build()

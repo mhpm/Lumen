@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
@@ -102,6 +103,7 @@ import com.lumen.downloader.ui.components.Thumb
 import com.lumen.downloader.ui.player.ImmersiveMode
 import com.lumen.downloader.ui.player.KeepScreenOn
 import com.lumen.downloader.ui.player.SeekBar
+import com.lumen.downloader.ui.player.rememberPipController
 import com.lumen.downloader.ui.player.rememberProgress
 import com.lumen.downloader.ui.theme.Lumen
 import com.lumen.downloader.util.Fmt
@@ -190,8 +192,10 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
     BackHandler { if (fullscreen) fullscreen = false else vm.closePreview() }
+    // Ventana flotante: con el botón, o sola al salir al inicio mientras suena (como el reproductor)
+    val pip = rememberPipController(aspect, autoEnter = playback.isPlaying && stream != null)
     KeepScreenOn(playback.isPlaying)
-    ImmersiveMode(enabled = fullscreen)
+    ImmersiveMode(enabled = fullscreen && !pip.isInPip)
 
     val videoArea: @Composable (Modifier) -> Unit = { modifier ->
         Box(
@@ -289,6 +293,9 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
                             timeColor = Color.White,
                             modifier = Modifier.weight(1f),
                         )
+                        if (pip.isSupported) {
+                            OverlayButton(Icons.Rounded.PictureInPictureAlt, "Ventana flotante", 26, pip.enter)
+                        }
                         OverlayButton(
                             if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                             if (fullscreen) "Salir de pantalla completa" else "Pantalla completa",
@@ -301,6 +308,13 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
     }
 
     Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
+        // En la ventana flotante solo se ve el video (Android pone sus propios controles)
+        if (pip.isInPip) {
+            VideoSurface(player.takeIf { stream != null && mine }, aspect, Modifier.fillMaxSize()) {
+                Thumb(thumbnail, Modifier.fillMaxSize(), corner = 0.dp)
+            }
+            return@Surface
+        }
         if (fullscreen) {
             videoArea(Modifier.fillMaxSize().safeDrawingPadding())
             return@Surface
@@ -326,6 +340,11 @@ fun PreviewScreen(vm: MainViewModel, item: SearchResult) {
                     PlatformMark(platform, size = 22.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("Vista previa", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    if (pip.isSupported && stream != null) {
+                        IconButton(onClick = pip.enter) {
+                            Icon(Icons.Rounded.PictureInPictureAlt, "Ventana flotante", tint = Color.White)
+                        }
+                    }
                     IconButton(onClick = { openInOfficialApp(context, item.url) }) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Abrir en ${platform.label}", tint = Color.White)
                     }

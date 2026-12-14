@@ -9,6 +9,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("auto_update_engine", true)
         set(v) = sp.edit().putBoolean("auto_update_engine", v).apply()
 
+    /** Identificador de visitante de YouTube para el camino rápido (ver YoutubeDirect). */
+    var visitorData: String?
+        get() = sp.getString("youtube_visitor_data", null)
+        set(v) = sp.edit().putString("youtube_visitor_data", v).apply()
+
+    /** Tus últimas búsquedas (ver RecentQueries). */
+    var recentQueries: List<String>
+        get() = RecentQueries.decode(sp.getString("recent_queries", null))
+        set(v) = sp.edit().putString("recent_queries", RecentQueries.encode(v)).apply()
+
     var lastEngineUpdate: Long
         get() = sp.getLong("last_engine_update", 0L)
         set(v) = sp.edit().putLong("last_engine_update", v).apply()

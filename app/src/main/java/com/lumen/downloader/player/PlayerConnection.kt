@@ -203,6 +203,9 @@ class PlayerConnection(context: Context) {
     /** true si lo que suena es la vista previa de [key]. */
     fun isStreaming(key: String) = _state.value.mediaId == streamId(key)
 
+    /** El enlace de la vista previa que suena ahora (sin descargar); null si es de la biblioteca. */
+    fun streamingKey(): String? = _state.value.mediaId?.takeIf { it.startsWith("stream:") }?.removePrefix("stream:")
+
     /** Coloca [entry] justo después de lo que suena. */
     fun playNext(entry: MediaEntry) {
         withPlayer { p ->

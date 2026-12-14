@@ -40,6 +40,8 @@ data class MediaInfo(
     val audioLanguage: String? = null,
     /** Página del canal de YouTube que lo subió; null si no es de YouTube */
     val channelUrl: String? = null,
+    /** Vino del camino rápido (YouTube directo): la descarga todavía no tiene el análisis de yt-dlp */
+    val direct: Boolean = false,
 )
 
 /** Un idioma de subtítulos. [url] es un archivo WebVTT. */

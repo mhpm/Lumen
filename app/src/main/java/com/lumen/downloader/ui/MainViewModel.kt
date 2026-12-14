@@ -34,6 +34,7 @@ import com.lumen.downloader.util.youtubeChannel
 import com.lumen.downloader.util.youtubePlaylist
 import com.lumen.downloader.util.Platform
 import com.lumen.downloader.util.Prefs
+import com.lumen.downloader.util.RecentQueries
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -133,19 +134,52 @@ data class SearchSession(
 private val BACKGROUND_MODES = listOf(SearchMode.VIDEOS, SearchMode.MUSIC, SearchMode.PLAYLISTS, SearchMode.CHANNELS, SearchMode.SHORTS)
 
 /**
- * El canal que corresponde a lo buscado, si lo hay (por ejemplo, buscar "apóstoles del rap"
- * encuentra el canal "Apostoles del Rap"). Ignora mayúsculas, tildes y espacios.
+ * Los canales para mostrar arriba de los videos (hasta 3): siempre primero el del primer
+ * resultado, y luego los que más se parecen a lo buscado. Ignora mayúsculas, tildes y espacios.
  */
-fun matchingChannel(query: String, channels: List<SearchResult>): SearchResult? {
+fun matchingChannels(query: String, channels: List<SearchResult>, videos: List<SearchResult> = emptyList()): List<SearchResult> {
     fun norm(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9]"), "")
-    val q = norm(query)
-    if (q.length < 3) return null
-    return channels.take(3).firstOrNull { c ->
-        val name = norm(c.title.removeSuffix(" - Topic"))
-        val handle = norm(c.channel.orEmpty())
-        name.length >= 3 && (name == q || q in name || name in q || (handle.length >= 3 && (handle == q || q in handle)))
+        .replace(Regex("\\p{M}+"), "").lowercase()
+    fun squash(s: String) = norm(s).replace(Regex("[^a-z0-9]"), "")
+    val q = squash(query)
+    val words = norm(query).split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.distinct()
+
+    // Qué tanto se parece un canal a lo buscado: no hace falta que sea igualito
+    fun score(c: SearchResult): Double {
+        val name = squash(c.title.removeSuffix(" - Topic"))
+        val handle = squash(c.channel.orEmpty())
+        if (q.length >= 3 && (name == q || handle == q)) return 3.0
+        if (q.length >= 3 && ((name.length >= 3 && (q in name || name in q)) || (handle.length >= 3 && q in handle))) return 2.0
+        if (words.isEmpty()) return 0.0
+        return words.count { w -> w in name || w in handle }.toDouble() / words.size
     }
+
+    // Siempre primero el canal del primer resultado: es el más relevante de la búsqueda
+    val first = videos.firstOrNull()?.takeIf { it.channelUrl != null }?.let { video ->
+        val url = video.channelUrl!!
+        val id = url.substringAfter("/channel/", "").substringBefore('/').substringBefore('?')
+        channels.firstOrNull { (id.isNotEmpty() && it.id == id) || it.url == url }
+            ?: SearchResult(
+                id = id.ifEmpty { url },
+                url = url,
+                title = video.channel.orEmpty().ifBlank { "Canal" },
+                channel = null,
+                durationSec = 0,
+                views = null,
+                thumbnail = video.channelAvatar,
+                platform = video.platform,
+                isChannel = true,
+            )
+    }
+
+    // Luego los que más se parecen (a igual parecido, en el orden de YouTube), hasta 3 en total
+    val similar = channels.withIndex()
+        .filter { (_, c) -> c.url != first?.url && c.id != first?.id }
+        .map { (i, c) -> Triple(i, c, score(c)) }
+        .filter { it.third > 0.0 }
+        .sortedWith(compareByDescending<Triple<Int, SearchResult, Double>> { it.third }.thenBy { it.first })
+        .map { it.second }
+    return (listOfNotNull(first) + similar).distinctBy { it.url }.take(3)
 }
 
 const val TIKTOK_KEYWORD_HINT =
@@ -203,8 +237,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val searchLimit = Semaphore(2)
     private val prefetchJobs = mutableListOf<Job>()
 
-    private val _recentQueries = MutableStateFlow<List<String>>(emptyList())
+    // Se guardan en el teléfono: siguen ahí al volver a abrir Lumen
+    private val _recentQueries = MutableStateFlow(Prefs(app).recentQueries)
     val recentQueries = _recentQueries.asStateFlow()
+
+    private fun setRecents(list: List<String>) {
+        _recentQueries.value = list
+        Prefs(getApplication()).recentQueries = list
+    }
+
+    /** Quita una búsqueda del historial. */
+    fun removeRecent(query: String) = setRecents(_recentQueries.value.filterNot { it.equals(query, ignoreCase = true) })
+
+    /** Borra todo el historial de búsquedas. */
+    fun clearRecents() = setRecents(emptyList())
 
     /** Enlace detectado en el portapapeles que todavía no se ofreció. */
     private val _clipboard = MutableStateFlow<String?>(null)
@@ -240,7 +286,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         infoJob?.cancel()
         infoJob = viewModelScope.launch {
             _sheet.value = try {
-                SheetState.Ready(Engine.fetchInfo(url))
+                SheetState.Ready(Engine.fetchInfo(url).also(::prepareDownload))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 SheetState.Error(url, e.message ?: "No se pudo analizar el enlace")
@@ -292,7 +338,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         modeJobs.values.forEach { it.cancel() }
         modeJobs.clear()
         _session.value = SearchSession(q, spotify, emptyMap())
-        _recentQueries.value = (listOf(q) + _recentQueries.value.filterNot { it.equals(q, true) }).take(8)
+        setRecents(RecentQueries.add(_recentQueries.value, q))
         prefetchJobs.forEach { it.cancel() }
         prefetchJobs.clear()
         // La pestaña visible va sola y sin esperar turno: no compite con las demás por el procesador.
@@ -842,16 +888,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Un análisis anticipado a la vez: no quita turno a lo que el usuario abre a propósito
-    private val prefetchLimit = Semaphore(1)
+    // Dos análisis anticipados a la vez (con YouTube directo cada uno es medio segundo y unos KB)
+    private val prefetchLimit = Semaphore(2)
 
     /**
      * Prepara en segundo plano los primeros resultados (calidades y enlace de vista previa), para que
-     * al tocarlos abran casi al instante. Solo trae datos de texto, no video. Con datos móviles, solo el primero.
+     * al tocarlos abran casi al instante. Solo trae datos de texto, no video. Con datos móviles, solo los dos primeros.
      */
     private fun prefetch(items: List<SearchResult>) {
         val connectivity = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
-        val count = if (connectivity?.isActiveNetworkMetered == true) 1 else 3
+        val count = if (connectivity?.isActiveNetworkMetered == true) 2 else 6
         items.asSequence()
             .filter { !it.isPlaylist && !it.isChannel }
             .take(count)
@@ -861,7 +907,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val info = try {
                         prefetchLimit.withPermit {
                             // Si mientras esperaba el usuario ya lo abrió, no se repite
-                            if (_infos.value[item.url] != null) null else Engine.fetchInfo(item.url)
+                            // Solo por el camino rápido: si YouTube no lo da así, no se lanza yt-dlp
+                            // (pesado) por algo que quizá no se abra
+                            if (_infos.value[item.url] != null) null else Engine.fetchInfoFast(item.url)
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -890,9 +938,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // El feed de Shorts usa su propio reproductor: lo demás se pausa para no mezclarse.
         // La vista previa de un video usa el reproductor principal y lo reemplaza al empezar.
         if (request.feed) playerConnection.pause()
+        else request.items.getOrNull(request.startIndex)?.let { previewItems[it.url] = it }
         _playerOpen.value = false
         _preview.value = request
     }
+
+    /** Lo que se abrió en vista previa, por su enlace: para volver a ella desde la barra de abajo. */
+    private val previewItems = mutableMapOf<String, SearchResult>()
 
     fun closePreview() {
         previewPlayer.stop()
@@ -998,6 +1050,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun showDownloadOptions(info: MediaInfo) {
         previewPlayer.pause()
         _sheet.value = SheetState.Ready(info)
+        prepareDownload(info)
+    }
+
+    /** URLs cuyo análisis para descargar ya se está preparando */
+    private val preparingDownloads = mutableSetOf<String>()
+
+    /**
+     * Al abrir las calidades de algo que llegó por el camino rápido, yt-dlp prepara en segundo plano
+     * lo que la descarga necesita: así "Descargar" empieza tan rápido como antes.
+     */
+    private fun prepareDownload(info: MediaInfo) {
+        if (!info.direct || !preparingDownloads.add(info.url)) return
+        viewModelScope.launch {
+            try {
+                Engine.prepareDownload(info.url)
+            } finally {
+                preparingDownloads.remove(info.url)
+            }
+        }
     }
 
     fun downloadOptions(item: SearchResult) {
@@ -1079,6 +1150,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openPlayer() {
+        // Si lo que suena es una vista previa (un video de internet sin descargar), se vuelve a
+        // ella, con sus calidades, Aprender inglés, etc., no al reproductor de la biblioteca
+        val url = playerConnection.streamingKey()
+        val item = url?.let { previewItems[it] ?: (_infos.value[it] as? InfoResult.Ready)?.info?.toSearchResult() }
+        if (item != null) {
+            openPreview(item)
+            return
+        }
         _playerOpen.value = true
     }
 

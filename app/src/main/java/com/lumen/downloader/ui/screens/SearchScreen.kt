@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -96,7 +97,7 @@ import com.lumen.downloader.ui.MainViewModel
 import com.lumen.downloader.ui.SearchMode
 import com.lumen.downloader.ui.SearchState
 import com.lumen.downloader.ui.TIKTOK_KEYWORD_HINT
-import com.lumen.downloader.ui.matchingChannel
+import com.lumen.downloader.ui.matchingChannels
 import com.lumen.downloader.ui.components.DurationTag
 import com.lumen.downloader.ui.components.EmptyState
 import com.lumen.downloader.ui.components.GhostButton
@@ -158,8 +159,11 @@ fun SearchScreen(vm: MainViewModel) {
         delay(150) // espera a que dejes de teclear un instante
         suggestions = YoutubeWeb.suggestions(query)
     }
+    // Al tocar el buscador vacío: tus últimas búsquedas (las de TikTok son cuentas, con @)
+    val modeRecents = recents.filter { (mode == SearchMode.TIKTOK) == it.startsWith("@") }
+    val showingRecents = focused && query.isBlank() && modeRecents.isNotEmpty()
     // Atrás con las sugerencias abiertas: las cierra y vuelve a lo que había
-    BackHandler(enabled = suggesting) { focusManager.clearFocus() }
+    BackHandler(enabled = suggesting || showingRecents) { focusManager.clearFocus() }
 
     fun submit(q: String = query) {
         query = q
@@ -247,15 +251,24 @@ fun SearchScreen(vm: MainViewModel) {
         if (spotify != null || pending != null) SpotifyBanner(spotify, pending)
 
         when {
+            showingRecents -> SuggestionList(
+                query = "",
+                recents = modeRecents,
+                suggestions = emptyList(),
+                onPick = { submit(it) },
+                onRemove = vm::removeRecent,
+                onClearAll = vm::clearRecents,
+            )
             suggesting -> SuggestionList(
                 query = query,
                 recents = recents.filter { it.contains(query.trim(), ignoreCase = true) && !it.startsWith("@") }.take(3),
                 suggestions = suggestions,
                 onPick = { submit(it) },
+                onRemove = vm::removeRecent,
             )
             s == null || s is SearchState.Idle -> IdleContent(
                 mode = mode,
-                recents = recents.filter { (mode == SearchMode.TIKTOK) == it.startsWith("@") },
+                recents = modeRecents.take(8),
                 onPick = { submit(it) },
                 onPaste = {
                     context.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)
@@ -286,10 +299,17 @@ fun SearchScreen(vm: MainViewModel) {
             ) {
                 // Primero el canal de lo que buscas, como en YouTube, para ir directo a él
                 val channels = (session?.states?.get(SearchMode.CHANNELS) as? SearchState.Results)?.items.orEmpty()
-                val top = matchingChannel(s.query, channels)
-                if (top != null) {
+                // El del primer resultado, destacado; debajo, hasta dos más que se parecen
+                val tops = matchingChannels(s.query, channels, s.items)
+                tops.firstOrNull()?.let { top ->
                     item(key = "top_channel", contentType = "top_channel") {
-                        TopChannelCard(top, Modifier.animateItem()) { vm.openChannel(top) }
+                        Column(Modifier.animateItem()) {
+                            TopChannelCard(top, Modifier) { vm.openChannel(top) }
+                            tops.drop(1).forEach { other ->
+                                Spacer(Modifier.height(4.dp))
+                                ChannelRow(other, Modifier) { vm.openChannel(other) }
+                            }
+                        }
                     }
                 }
                 items(s.items, key = { it.url }, contentType = { "video" }) { r ->
@@ -462,11 +482,27 @@ private fun InfoCard(text: String) {
 
 /** Tus búsquedas que coinciden (con reloj) y las sugerencias de YouTube, con lo escrito resaltado. */
 @Composable
-private fun SuggestionList(query: String, recents: List<String>, suggestions: List<String>, onPick: (String) -> Unit) {
+private fun SuggestionList(
+    query: String,
+    recents: List<String>,
+    suggestions: List<String>,
+    onPick: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: (() -> Unit)? = null,
+) {
     val typed = query.trim()
     val rows = recents.map { it to true } +
         suggestions.filterNot { sug -> recents.any { it.equals(sug, ignoreCase = true) } }.map { it to false }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (onClearAll != null) item(key = "recents-header", contentType = "header") {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Búsquedas recientes", Modifier.weight(1f), color = Lumen.TextMid, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onClearAll) { Text("Borrar todo", color = Lumen.TextMid) }
+            }
+        }
         items(rows, key = { it.first.lowercase() + it.second }, contentType = { "suggestion" }) { (text, recent) ->
             Row(
                 Modifier.fillMaxWidth().clickable(onClickLabel = "Buscar") { onPick(text) }
@@ -482,6 +518,11 @@ private fun SuggestionList(query: String, recents: List<String>, suggestions: Li
                     highlightTyped(text, typed), Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (recent) {
+                    IconButton(onClick = { onRemove(text) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Close, "Quitar del historial", tint = Lumen.TextLow, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
         }
     }

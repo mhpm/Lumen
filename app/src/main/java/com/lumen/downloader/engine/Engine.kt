@@ -44,6 +44,9 @@ object Engine {
 
     fun init(context: Context, scope: CoroutineScope) {
         appContext = context.applicationContext
+        // El camino rápido a YouTube recuerda su identificador de visitante entre sesiones
+        YoutubeDirect.visitorData = Prefs(appContext).visitorData
+        YoutubeDirect.onVisitorData = { Prefs(appContext).visitorData = it }
         scope.launch(Dispatchers.IO) {
             try {
                 // La primera vez descomprime Python + yt-dlp (unos segundos)
@@ -106,9 +109,40 @@ object Engine {
 
     // ---------------------------------------------------------------- Análisis
 
-    suspend fun fetchInfo(url: String): MediaInfo = withContext(Dispatchers.IO) {
-        awaitReady()
+    suspend fun fetchInfo(url: String): MediaInfo = fetchInfoFast(url) ?: fetchInfoSlow(url)
+
+    /**
+     * Camino rápido: YouTube directo (medio segundo), sin esperar a que yt-dlp esté listo. null si
+     * no es un video de YouTube o YouTube no lo da por aquí. No se guarda para la descarga (no es un
+     * análisis de yt-dlp): ver [prepareDownload].
+     */
+    suspend fun fetchInfoFast(url: String): MediaInfo? {
+        val id = YoutubeDirect.videoId(url) ?: return null
         val startedAt = SystemClock.elapsedRealtime()
+        val json = YoutubeDirect.player(id) ?: return null
+        val info = withContext(Dispatchers.Default) {
+            runCatching { parseInfo(url, json).copy(direct = true) }
+                .onFailure { Log.w(TAG, "direct info unreadable for $url", it) }.getOrNull()
+        } ?: return null
+        Log.d(SPEED, "info direct ${SystemClock.elapsedRealtime() - startedAt} ms")
+        return info
+    }
+
+    /**
+     * Deja listo el análisis de yt-dlp que usa la descarga ("Descargar" empieza sin esperarlo).
+     * Para lo que llegó por el camino rápido; si ya hay uno reciente, no hace nada.
+     */
+    suspend fun prepareDownload(url: String) {
+        if (savedInfo(url) != null) return
+        runCatching { fetchInfoSlow(url) }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            Log.w(TAG, "could not prepare download for $url", it)
+        }
+    }
+
+    private suspend fun fetchInfoSlow(url: String): MediaInfo = withContext(Dispatchers.IO) {
+        val startedAt = SystemClock.elapsedRealtime()
+        awaitReady()
         val req = newRequest(url).apply {
             addOption("--dump-single-json")
             addOption("--no-playlist")
@@ -123,6 +157,7 @@ object Engine {
         }
         val json = JSONObject(out)
         Log.d(TAG, "análisis de $url: ${SystemClock.elapsedRealtime() - startedAt} ms")
+        Log.d(SPEED, "info ytdlp ${SystemClock.elapsedRealtime() - startedAt} ms")
         // Se guarda para que "Descargar" no tenga que volver a analizar (ahorra varios segundos)
         if (Platform.fromUrl(url) == Platform.YOUTUBE && !json.has("entries")) {
             runCatching { saveInfo(url, out) }.onFailure { Log.w(TAG, "could not keep analysis", it) }
@@ -165,7 +200,7 @@ object Engine {
         infoFile(url).delete()
     }
 
-    private fun parseInfo(url: String, root: JSONObject): MediaInfo {
+    internal fun parseInfo(url: String, root: JSONObject): MediaInfo {
         // Carruseles (Instagram): el primer elemento con video es el que se descarga con "Video"
         val entryArray = root.optJSONArray("entries")
         val entries = if (entryArray == null) emptyList() else (0 until entryArray.length()).mapNotNull { entryArray.optJSONObject(it) }
@@ -407,7 +442,21 @@ object Engine {
 
     // ---------------------------------------------------------------- Búsqueda
 
-    suspend fun searchYouTube(query: String, limit: Int = 25): List<SearchResult> = coroutineScope {
+    /** Etiqueta del registro de tiempos (adb logcat -s LumenSpeed). */
+    private const val SPEED = "LumenSpeed"
+
+    suspend fun searchYouTube(query: String, limit: Int = 25): List<SearchResult> {
+        val startedAt = SystemClock.elapsedRealtime()
+        YoutubeDirect.search(query, shorts = false)?.let {
+            Log.d(SPEED, "search videos direct ${SystemClock.elapsedRealtime() - startedAt} ms")
+            return it
+        }
+        return searchYouTubeSlow(query, limit).also {
+            Log.d(SPEED, "search videos ytdlp ${SystemClock.elapsedRealtime() - startedAt} ms")
+        }
+    }
+
+    private suspend fun searchYouTubeSlow(query: String, limit: Int): List<SearchResult> = coroutineScope {
         // La foto de cada canal no viene en lo que da yt-dlp: se pide aparte, al mismo tiempo
         val avatars = async { YoutubeWeb.channelAvatars(query) }
         val results = flatEntries("ytsearch$limit:$query").mapNotNull(::youtubeResult)
@@ -436,7 +485,18 @@ object Engine {
     }
 
     /** Videos cortos. Los que YouTube marca como Short aparecen primero. */
-    suspend fun searchShorts(query: String, limit: Int = 40): List<SearchResult> =
+    suspend fun searchShorts(query: String, limit: Int = 40): List<SearchResult> {
+        val startedAt = SystemClock.elapsedRealtime()
+        YoutubeDirect.search(query, shorts = true)?.let {
+            Log.d(SPEED, "search shorts direct ${SystemClock.elapsedRealtime() - startedAt} ms")
+            return it
+        }
+        return searchShortsSlow(query, limit).also {
+            Log.d(SPEED, "search shorts ytdlp ${SystemClock.elapsedRealtime() - startedAt} ms")
+        }
+    }
+
+    private suspend fun searchShortsSlow(query: String, limit: Int): List<SearchResult> =
         flatEntries("ytsearch$limit:$query #shorts").mapNotNull(::youtubeResult)
             .filter { it.isShort || it.durationSec in 1..180 }
             .sortedByDescending { it.isShort }
