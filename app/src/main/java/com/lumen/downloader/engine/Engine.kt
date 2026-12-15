@@ -109,7 +109,7 @@ object Engine {
 
     // ---------------------------------------------------------------- Análisis
 
-    suspend fun fetchInfo(url: String): MediaInfo = fetchInfoFast(url) ?: fetchInfoSlow(url)
+    suspend fun fetchInfo(url: String): MediaInfo = fetchInfoFast(url) ?: fetchInfoFull(url)
 
     /**
      * Camino rápido: YouTube directo (medio segundo), sin esperar a que yt-dlp esté listo. null si
@@ -134,13 +134,17 @@ object Engine {
      */
     suspend fun prepareDownload(url: String) {
         if (savedInfo(url) != null) return
-        runCatching { fetchInfoSlow(url) }.onFailure {
+        runCatching { fetchInfoFull(url) }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
             Log.w(TAG, "could not prepare download for $url", it)
         }
     }
 
-    private suspend fun fetchInfoSlow(url: String): MediaInfo = withContext(Dispatchers.IO) {
+    /**
+     * El análisis completo de yt-dlp (más lento). Para lo que el camino rápido no sirve, como los
+     * subtítulos de Aprender inglés, y para dejar lista la descarga.
+     */
+    suspend fun fetchInfoFull(url: String): MediaInfo = withContext(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
         awaitReady()
         val req = newRequest(url).apply {

@@ -391,6 +391,16 @@ object Downloads {
     /** Lo que ya se analizó al elegir la calidad: evita volver a pedírselo a yt-dlp. */
     private val analyzed = java.util.concurrent.ConcurrentHashMap<String, MediaInfo>()
 
+    private val _lessonStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    /**
+     * Lecciones que se están preparando: id de la descarga → cómo va ("Traduciendo… 40 de 900").
+     * Las de videos largos tardan minutos: el reproductor lo muestra en vez de no ofrecer nada.
+     */
+    val lessonStatus: StateFlow<Map<String, String>> = _lessonStatus.asStateFlow()
+
+    private fun setLessonStatus(id: String, text: String?) =
+        _lessonStatus.update { if (text == null) it - id else it + (id to text) }
+
     /** Lecciones de a una: una playlist de 50 canciones no lanza 50 análisis a la vez. */
     private val lessonLimit = kotlinx.coroutines.sync.Semaphore(1)
 
@@ -401,16 +411,20 @@ object Downloads {
     suspend fun prepareLessonNow(mediaId: String): String {
         val item = find(mediaId) ?: return "No se encontró el enlace original de este archivo."
         if (item.platform != com.lumen.downloader.util.Platform.YOUTUBE) return "Solo funciona con videos de YouTube."
+        _lessonStatus.value[mediaId]?.let { return "La lección ya se está preparando: $it" }
+        setLessonStatus(mediaId, "Preparando la lección…")
         return try {
             val info = Engine.fetchInfo(item.url)
             if (!Transcripts.canLearn(info)) return "Este video no tiene subtítulos en inglés."
-            val lesson = Lessons.build(app, info)
+            val lesson = Lessons.build(app, info, progress = { _, status, _ -> status?.let { setLessonStatus(mediaId, it) } })
             Lessons.save(app, mediaId, lesson)
             "Lección lista: ábrelo y toca el birrete 🎓 para aprender inglés"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             e.message ?: "No se pudo preparar la lección"
+        } finally {
+            setLessonStatus(mediaId, null)
         }
     }
 
@@ -420,18 +434,21 @@ object Downloads {
      */
     private fun prepareLesson(id: String, item: DownloadItem) {
         val known = analyzed.remove(id)
+        setLessonStatus(id, "Preparando la lección…")
         scope.launch {
             lessonLimit.withPermit {
+                val progress: suspend (List<com.lumen.downloader.learn.Line>, String?, String) -> Unit =
+                    { _, status, _ -> status?.let { setLessonStatus(id, it) } }
                 try {
                     var info = known ?: Engine.fetchInfo(item.url)
                     if (!Transcripts.canLearn(info)) return@withPermit
                     val lesson = try {
-                        Lessons.build(app, info)
+                        Lessons.build(app, info, progress)
                     } catch (e: Lessons.NoTranscriptException) {
                         // Los enlaces de subtítulos caducan: con un análisis nuevo se intenta otra vez
                         if (known == null) throw e
-                        info = Engine.fetchInfo(item.url)
-                        Lessons.build(app, info)
+                        info = Engine.fetchInfoFull(item.url)
+                        Lessons.build(app, info, progress)
                     }
                     Lessons.save(app, id, lesson)
                     Log.i(TAG, "lesson saved for $id (${lesson.lines.size} lines)")
@@ -439,6 +456,8 @@ object Downloads {
                     throw e
                 } catch (e: Exception) {
                     Log.i(TAG, "no lesson for $id: ${e.message}")
+                } finally {
+                    setLessonStatus(id, null)
                 }
             }
         }

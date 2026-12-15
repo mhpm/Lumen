@@ -2,6 +2,7 @@ package com.lumen.downloader.learn
 
 import android.content.Context
 import android.util.Log
+import com.lumen.downloader.engine.Engine
 import com.lumen.downloader.engine.MediaInfo
 import com.lumen.downloader.util.Prefs
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,21 @@ object Lessons {
         info: MediaInfo,
         progress: suspend (lines: List<Line>, status: String?, source: String) -> Unit = { _, _, _ -> },
         onMessage: suspend (String) -> Unit = {},
+    ): Lesson = try {
+        buildFrom(context, info, progress, onMessage)
+    } catch (e: NoTranscriptException) {
+        // Los subtítulos del camino rápido (YouTube directo) pueden no servir: con el análisis
+        // completo de yt-dlp se intenta otra vez
+        if (!info.direct) throw e
+        Log.i(TAG, "transcript from direct info failed, retrying with yt-dlp")
+        buildFrom(context, Engine.fetchInfoFull(info.url), progress, onMessage)
+    }
+
+    private suspend fun buildFrom(
+        context: Context,
+        info: MediaInfo,
+        progress: suspend (lines: List<Line>, status: String?, source: String) -> Unit,
+        onMessage: suspend (String) -> Unit,
     ): Lesson {
         var english = try {
             Transcripts.english(context, info)

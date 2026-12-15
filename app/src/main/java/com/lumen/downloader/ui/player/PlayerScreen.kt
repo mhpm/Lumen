@@ -6,7 +6,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
+import com.lumen.downloader.download.Downloads
+import com.lumen.downloader.util.Platform
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lumen.downloader.learn.Lessons
@@ -36,10 +39,29 @@ fun PlayerScreen(vm: MainViewModel, library: LibraryViewModel) {
     val entry = media?.firstOrNull { it.id == state.mediaId }
     var choosingPlaylist by remember { mutableStateOf(false) }
     val learn: LearnViewModel = viewModel()
-    // ¿Se guardó la lección de inglés al descargarlo?
-    val hasLesson by produceState(false, entry?.id) { value = entry?.let { Lessons.exists(context, it.id) } ?: false }
+    // La lección de inglés se prepara después de la descarga: en videos largos tarda minutos
+    val lessonStatus by Downloads.lessonStatus.collectAsStateWithLifecycle()
+    val downloads by Downloads.items.collectAsStateWithLifecycle()
+    val preparing = entry?.let { lessonStatus[it.id] }
+    // Se vuelve a mirar cuando termina de prepararse
+    val hasLesson by produceState(false, entry?.id, preparing) { value = entry?.let { Lessons.exists(context, it.id) } ?: false }
+    val fromYoutube = entry != null && downloads.any { it.id == entry.id && it.platform == Platform.YOUTUBE }
     var studying by rememberSaveable(entry?.id) { mutableStateOf(false) }
-    val study: (() -> Unit)? = if (hasLesson) ({ studying = true }) else null
+    // Tocaste el birrete mientras se preparaba: se abre sola al terminar
+    var waitingLesson by rememberSaveable(entry?.id) { mutableStateOf(false) }
+    LaunchedEffect(hasLesson) { if (hasLesson && waitingLesson) studying = true }
+    val study: (() -> Unit)? = when {
+        hasLesson -> ({ studying = true })
+        preparing != null -> ({
+            waitingLesson = true
+            vm.message("$preparing La lección se abrirá aquí cuando esté lista.")
+        })
+        fromYoutube -> ({
+            waitingLesson = true
+            vm.prepareLesson(entry)
+        })
+        else -> null
+    }
 
     BackHandler(onBack = vm::closePlayer)
 
