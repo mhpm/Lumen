@@ -104,14 +104,14 @@ import kotlinx.coroutines.delay
 
 private val SPEEDS = listOf(1f, 0.75f, 0.5f)
 
-private fun clock(ms: Long): String {
+internal fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return "%d:%02d".format(s / 60, s % 60)
 }
 
 /** La palabra sin signos alrededor ("world," → "world"). */
 /** Copia al portapapeles. Android 13+ ya avisa con su propia burbuja; antes, se avisa aquí. */
-private fun copyText(context: Context, text: String) {
+internal fun copyText(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("Lumen", text))
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -119,10 +119,10 @@ private fun copyText(context: Context, text: String) {
     }
 }
 
-private fun clean(word: String) = word.trim { !it.isLetterOrDigit() && it != '\'' }
+internal fun clean(word: String) = word.trim { !it.isLetterOrDigit() && it != '\'' }
 
 /** Índice de la frase que suena en [pos] (la última que ya empezó); -1 antes de la primera. */
-private fun indexAt(lines: List<Line>, pos: Long): Int {
+internal fun indexAt(lines: List<Line>, pos: Long): Int {
     var lo = 0
     var hi = lines.lastIndex
     var found = -1
@@ -484,7 +484,7 @@ private fun ToolChip(icon: ImageVector, label: String, active: Boolean, onClick:
 }
 
 /** Lo que se tocó para traducir: una palabra, varias elegidas a mano o una expresión conocida. */
-private data class Pick(val line: Line, val text: String, val expression: Expression? = null)
+internal data class Pick(val line: Line, val text: String, val expression: Expression? = null)
 
 /** Palabras elegidas a mano dentro de una frase (de [anchor] a [end], en cualquier orden). */
 private data class WordSelection(val line: Int, val anchor: Int, val end: Int) {
@@ -609,11 +609,13 @@ private fun LineCard(
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun PickSheet(
+internal fun PickSheet(
     learn: LearnViewModel,
     pick: Pick,
     alreadySaved: Boolean,
     onListen: () -> Unit,
+    /** Texto del botón de escuchar; null lo oculta (cuando el audio no es de Lumen) */
+    listenLabel: String? = "Escuchar la frase",
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -702,7 +704,7 @@ private fun PickSheet(
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton("Escuchar la frase", Modifier.weight(1f), icon = Icons.Rounded.PlayArrow) {
+                if (listenLabel != null) GhostButton(listenLabel, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow) {
                     onListen()
                     onDismiss()
                 }
@@ -718,7 +720,7 @@ private fun PickSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WordsSheet(
+internal fun WordsSheet(
     words: List<SavedWord>,
     currentKey: String,
     onReview: () -> Unit,

@@ -92,6 +92,10 @@ dependencies {
     implementation(libs.androidx.sqlite.framework)
     implementation(libs.androidx.webkit)
     implementation(libs.mlkit.translate)
+    // Reconocimiento de voz sin internet (Inglés con Netflix: sincronizar escuchando la película)
+    implementation(libs.vosk.android)
+    // "Explícame la frase": Claude Haiku 5.5 con la clave del usuario
+    implementation(libs.anthropic.java)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
     ksp(libs.androidx.room3.compiler)

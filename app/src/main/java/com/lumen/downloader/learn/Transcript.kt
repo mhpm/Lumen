@@ -23,6 +23,8 @@ data class Line(
     val text: String,
     val words: List<Word>,
     val translation: String? = null,
+    /** El español hecho por personas (subtítulo en español de OpenSubtitles), si lo hay */
+    val human: String? = null,
 )
 
 /**

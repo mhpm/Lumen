@@ -51,6 +51,9 @@ import androidx.navigation.navArgument
 import com.lumen.downloader.ui.account.AccountFeedScreen
 import com.lumen.downloader.ui.account.YoutubeLoginScreen
 import com.lumen.downloader.ui.components.FormatSheet
+import com.lumen.downloader.ui.learn.CompanionScreen
+import com.lumen.downloader.ui.learn.CompanionViewModel
+import com.lumen.downloader.ui.learn.LearnViewModel
 import com.lumen.downloader.ui.library.LibraryScreen
 import com.lumen.downloader.ui.library.LibraryViewModel
 import com.lumen.downloader.ui.library.PlaylistScreen
@@ -190,9 +193,18 @@ fun LumenRoot(vm: MainViewModel, openDownloadsSignal: Int) {
                         onOpenSearch = { nav.goTab("search") },
                         onOpenLibrary = { nav.goTab("library") },
                         onOpenStatuses = { nav.navigate("statuses") },
+                        onOpenCompanion = { nav.navigate("companion") },
                     )
                 }
                 composable("statuses") { StatusScreen(vm, onBack = { nav.popBackStack() }) }
+                composable("companion") {
+                    CompanionScreen(
+                        learn = viewModel<LearnViewModel>(),
+                        companion = viewModel<CompanionViewModel>(),
+                        onBack = { nav.popBackStack() },
+                        onMessage = vm::message,
+                    )
+                }
                 composable("search") { SearchScreen(vm) }
                 composable("library") {
                     LibraryScreen(vm, library, onOpenPlaylist = { nav.navigate("playlist/$it") })

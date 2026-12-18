@@ -31,6 +31,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import android.content.Intent
 import android.net.Uri
 import com.lumen.downloader.learn.DeepL
+import com.lumen.downloader.learn.Explainer
+import androidx.compose.material.icons.rounded.AutoAwesome
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Bolt
 import com.lumen.downloader.ui.components.GhostButton
@@ -135,6 +137,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         DeepLCard(prefs)
+        ClaudeCard(prefs)
 
         LumenCard(Modifier.fillMaxWidth()) {
             Column {
@@ -230,6 +233,85 @@ private fun ToggleRow(text: String, checked: Boolean, onChange: (Boolean) -> Uni
 }
 
 /**
+ * "Explícame la frase": la clave de Claude del usuario. Solo se usa cuando toca ese botón;
+ * se guarda solo en este teléfono y solo se envía a Anthropic.
+ */
+@Composable
+private fun ClaudeCard(prefs: Prefs) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf(prefs.claudeKey) }
+    var input by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+
+    fun check(key: String) {
+        checking = true
+        scope.launch {
+            status = try {
+                Explainer.check(key)
+                "Funciona · Claude Haiku 5.5"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.message ?: "No se pudo comprobar la clave"
+            }
+            checking = false
+        }
+    }
+    LaunchedEffect(Unit) { if (saved.isNotBlank()) check(saved) }
+
+    LumenCard(Modifier.fillMaxWidth()) {
+        Column {
+            Header(Icons.Rounded.AutoAwesome, "Claude (explicar frases)")
+            Text(
+                "Con el botón \"Explícame la frase\" Claude te explica palabra por palabra qué significa y cómo se usa. " +
+                    "Solo gasta cuando lo tocas (una fracción de centavo por frase) y cada frase explicada se guarda para no pagarla dos veces.",
+                color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall,
+            )
+            status?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, color = if (it.startsWith("Funciona")) Lumen.Mint else Lumen.Amber, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(10.dp))
+            if (saved.isBlank()) {
+                OutlinedTextField(
+                    value = input, onValueChange = { input = it.trim() }, singleLine = true,
+                    placeholder = { Text("Pega tu clave de Claude") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton("Conseguir clave", Modifier.weight(1f), icon = Icons.AutoMirrored.Rounded.OpenInNew) {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.claude.com/settings/keys")))
+                        }
+                    }
+                    GradientButton("Guardar", Modifier.weight(1f), height = 48.dp, enabled = input.isNotBlank() && !checking) {
+                        prefs.claudeKey = input
+                        saved = input
+                        input = ""
+                        check(saved)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "En platform.claude.com carga un saldo pequeño y crea una clave en API Keys. Se guarda solo en este teléfono.",
+                    color = Lumen.TextLow, style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                GhostButton("Quitar clave", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) {
+                    prefs.claudeKey = ""
+                    saved = ""
+                    status = null
+                }
+            }
+        }
+    }
+}
+
+/**
  * Traducción más precisa para Aprender inglés: la clave gratuita de DeepL del usuario.
  * Se guarda solo en este teléfono y solo se envía a DeepL.
  */
@@ -248,7 +330,7 @@ private fun DeepLCard(prefs: Prefs) {
         scope.launch {
             status = try {
                 val (used, limit) = DeepL.usage(key)
-                "Funciona · usados ${"%,d".format(used)} de ${"%,d".format(limit)} caracteres este mes"
+                "Funciona · usados ${"%,d".format(used)} de ${"%,d".format(limit)} caracteres"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -305,7 +387,7 @@ private fun DeepLCard(prefs: Prefs) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Crea una cuenta gratis en DeepL (plan API Free: 500 000 caracteres al mes, sobra para muchos videos) y copia la clave de tu cuenta.",
+                    "Crea una cuenta gratis en DeepL (plan API Developer: 1 millón de caracteres en total, unas 15 películas) y copia la clave de tu cuenta.",
                     color = Lumen.TextLow, style = MaterialTheme.typography.bodySmall,
                 )
             } else {

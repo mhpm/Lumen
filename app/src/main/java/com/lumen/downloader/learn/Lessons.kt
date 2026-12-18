@@ -100,13 +100,35 @@ object Lessons {
         }
         if (fromLyrics) source = "Letra de LRCLIB · $source"
 
+        val (translated, finalSource) = translate(
+            context, info.id.ifBlank { info.url.hashCode().toString() }, lines, source, engine, progress, onMessage,
+        )
+        return Lesson(translated, finalSource, notice(info))
+    }
+
+    /**
+     * Traduce al español las frases que aún no lo tienen: primero la caché, luego DeepL (si hay
+     * clave, [engine] = "deepl") y lo que falte con el traductor del teléfono. [cacheId] identifica
+     * de qué video o película son, para no volver a traducir lo mismo. Devuelve las frases y de
+     * dónde salió el español.
+     */
+    suspend fun translate(
+        context: Context,
+        cacheId: String,
+        initial: List<Line>,
+        initialSource: String,
+        engine: String = if (Prefs(context).deeplKey.isNotBlank()) "deepl" else "mlkit",
+        progress: suspend (lines: List<Line>, status: String?, source: String) -> Unit = { _, _, _ -> },
+        onMessage: suspend (String) -> Unit = {},
+    ): Pair<List<Line>, String> {
+        var lines = initial
+        var source = initialSource
+        val deeplKey = Prefs(context).deeplKey
         // 2) Lo ya traducido antes sale de la caché: instantáneo y sin gastar la cuota de DeepL
-        val cache = withContext(Dispatchers.IO) {
-            TranslationCache(File(context.cacheDir, "learn"), info.id.ifBlank { info.url.hashCode().toString() }, engine)
-        }
+        val cache = withContext(Dispatchers.IO) { TranslationCache(File(context.cacheDir, "learn"), cacheId, engine) }
         lines = lines.map { l -> if (l.translation == null) cache[l.text]?.let { l.copy(translation = it) } ?: l else l }
         val missing = lines.count { it.translation == null }
-        if (missing == 0) return Lesson(lines, source, notice(info))
+        if (missing == 0) return lines to source
         progress(lines, "Preparando el traductor…", source)
 
         var done = 0
@@ -159,7 +181,7 @@ object Lessons {
             }
         }
         withContext(Dispatchers.IO) { cache.save() }
-        return Lesson(lines, source, notice(info))
+        return lines to source
     }
 
     // ---------------------------------------------------------------- Guardadas (sin internet)
@@ -179,6 +201,7 @@ object Lessons {
                     put(JSONObject().apply {
                         put("s", l.startMs); put("e", l.endMs); put("t", l.text)
                         l.translation?.let { put("tr", it) }
+                        l.human?.let { put("hu", it) }
                         put("w", JSONArray().apply { l.words.forEach { w -> put(JSONArray().put(w.text).put(w.startMs)) } })
                     })
                 }
@@ -201,6 +224,7 @@ object Lessons {
                     index = i, startMs = o.getLong("s"), endMs = o.getLong("e"), text = o.getString("t"),
                     words = List(w.length()) { j -> w.getJSONArray(j).let { Word(it.getString(0), it.getLong(1)) } },
                     translation = o.optString("tr").takeIf { o.has("tr") },
+                    human = o.optString("hu").takeIf { o.has("hu") },
                 )
             }
             Lesson(lines, json.optString("source"), json.optString("notice").takeIf { json.has("notice") })

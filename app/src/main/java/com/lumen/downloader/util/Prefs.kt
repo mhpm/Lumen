@@ -39,6 +39,41 @@ class Prefs(context: Context) {
         get() = sp.getString("deepl_key", "").orEmpty()
         set(v) = sp.edit().putString("deepl_key", v.trim()).apply()
 
+    /** Clave de Claude del usuario para "Explícame la frase" (solo se usa al tocar ese botón). */
+    var claudeKey: String
+        get() = sp.getString("claude_key", "").orEmpty()
+        set(v) = sp.edit().putString("claude_key", v.trim()).apply()
+
+    /** OpenSubtitles.com (Inglés con Netflix): clave de API, cuenta y sesión del usuario. Solo en este teléfono. */
+    var openSubtitlesKey: String
+        get() = sp.getString("os_key", "").orEmpty()
+        set(v) = sp.edit().putString("os_key", v.trim()).apply()
+
+    var openSubtitlesUser: String
+        get() = sp.getString("os_user", "").orEmpty()
+        set(v) = sp.edit().putString("os_user", v.trim()).apply()
+
+    var openSubtitlesPassword: String
+        get() = sp.getString("os_password", "").orEmpty()
+        set(v) = sp.edit().putString("os_password", v).apply()
+
+    var openSubtitlesToken: String?
+        get() = sp.getString("os_token", null)
+        set(v) = sp.edit().putString("os_token", v).apply()
+
+    /** Servidor de la cuenta de OpenSubtitles (las VIP usan otro). */
+    var openSubtitlesHost: String
+        get() = sp.getString("os_host", null)?.takeIf { it.isNotBlank() } ?: "api.opensubtitles.com"
+        set(v) = sp.edit().putString("os_host", v).apply()
+
+    /**
+     * Apps que no dejan oír su audio desde otra app (se escucha con el micrófono sin preguntar).
+     * Netflix ya se comprobó que lo bloquea; Prime Video lo permite.
+     */
+    var internalAudioBlockedApps: Set<String>
+        get() = sp.getStringSet("internal_audio_blocked_apps", null) ?: setOf("com.netflix.mediaclient")
+        set(v) = sp.edit().putStringSet("internal_audio_blocked_apps", v).apply()
+
     /** Idioma de subtítulos elegido la última vez en la vista previa ("es", "en"…); null = sin subtítulos. */
     var subtitleLanguage: String?
         get() = sp.getString("subtitle_language", null)

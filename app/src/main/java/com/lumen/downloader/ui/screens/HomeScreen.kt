@@ -1,5 +1,10 @@
 package com.lumen.downloader.ui.screens
 
+import com.lumen.downloader.learn.WatchApp
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -77,6 +83,7 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenStatuses: () -> Unit,
+    onOpenCompanion: () -> Unit,
 ) {
     val engine by vm.engine.collectAsStateWithLifecycle()
     val clip by vm.clipboard.collectAsStateWithLifecycle()
@@ -202,7 +209,55 @@ fun HomeScreen(
                 }
             }
 
+            Spacer(Modifier.height(12.dp))
+            // Aprender inglés con tus películas de Netflix o Prime (subtítulo a la par, en pantalla dividida)
+            LumenCard(
+                Modifier.fillMaxWidth(),
+                background = Brush.linearGradient(listOf(Color(0xFFE50914).copy(alpha = 0.20f), Color(0xFF1A98FF).copy(alpha = 0.16f), Lumen.Surface)),
+                onClick = onOpenCompanion,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StreamingIcons()
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Inglés con tus películas", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Subtítulos en inglés y español a la par de tu película, en pantalla dividida.",
+                            color = Lumen.TextMid, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Lumen.TextMid)
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Los íconos de Netflix y Prime Video tal como están instalados en el teléfono, encimados. */
+@Composable
+private fun StreamingIcons() {
+    val context = LocalContext.current
+    val icons = remember {
+        WatchApp.entries.mapNotNull { app ->
+            runCatching { context.packageManager.getApplicationIcon(app.pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+        }
+    }
+    if (icons.isEmpty()) {
+        Box(
+            Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFE50914)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Movie, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+        return
+    }
+    Box(Modifier.width(if (icons.size > 1) 60.dp else 46.dp).height(46.dp)) {
+        icons.forEachIndexed { i, icon ->
+            Image(
+                icon, null,
+                Modifier.padding(start = (i * 26).dp, top = (i * 12).dp).size(if (icons.size > 1) 34.dp else 46.dp)
+                    .clip(RoundedCornerShape(10.dp)).border(1.5.dp, Lumen.Surface, RoundedCornerShape(10.dp)),
+            )
         }
     }
 }
